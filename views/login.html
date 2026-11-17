@@ -77,9 +77,10 @@
  </button>
  </form>
  <div class="auth-divider"><span>o continúa sin cuenta</span></div>
- <button class="btn btn-ghost btn-full" id="demo-btn">
- Crear una cuenta para empezar
+ <button class="btn btn-ghost btn-full" id="demo-btn" type="button">
+ Ingresar como invitado
  </button>
+ <p class="auth-guest-note">Explora la plataforma en modo de solo lectura. Para guardar o modificar información, inicia sesión.</p>
  </div>
 
  <!-- Register Form -->
@@ -147,10 +148,9 @@
  });
  });
 
- // La demo sin cuenta se desactiva: la app requiere autenticación para que no haya datos ficticios ni guardados solo en memoria.
+ // El modo invitado permite recorrer la interfaz con datos de muestra, sin acceso a información real ni cambios.
  document.getElementById('demo-btn')?.addEventListener('click', () => {
- FlowApp.toast('Para guardar tus datos en Neon, crea una cuenta o inicia sesión.', 'info');
- document.querySelector('.auth-tab[data-tab="register"]')?.click();
+ FlowGuest.enter();
  });
 
  // Login

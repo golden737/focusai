@@ -132,7 +132,7 @@ window.FlowRouter = (() => {
  }
 
  // ② Guard: si no hay usuario, redirigir a login
- if (!['welcome', 'login'].includes(path) && !FlowState.get('user.id')) {
+ if (!['welcome', 'login'].includes(path) && !FlowState.get('user.id') && !FlowGuest.isActive()) {
  _isNavigating = false;
  return navigate('login');
  }
@@ -209,6 +209,7 @@ window.FlowRouter = (() => {
  _updateNavActive(path);
  const isPublicRoute = ['welcome', 'login'].includes(path);
  document.getElementById('app')?.classList.toggle('public-shell', isPublicRoute);
+ if (FlowGuest.isActive()) FlowGuest.decorateView();
  // La marca usa su índigo en páginas públicas. Dentro de la cuenta,
  // cada persona recupera el acento elegido para su propia interfaz.
  FlowApp?.applyAccent(isPublicRoute ? null : FlowState.get('user.accentColor'));

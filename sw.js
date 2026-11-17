@@ -1,6 +1,6 @@
 // ── FocusAI Service Worker ──────────────────────────────────────────────────
 // Versión: actualizar al desplegar nuevos assets para forzar recarga del caché
-const CACHE_VERSION   = 'focusai-v26-mobile-drawer';
+const CACHE_VERSION   = 'focusai-v27-guest-preview';
 const STATIC_CACHE    = `${CACHE_VERSION}-static`;
 const DYNAMIC_CACHE   = `${CACHE_VERSION}-dynamic`;
 const API_CACHE       = `${CACHE_VERSION}-api`;
@@ -45,6 +45,7 @@ const STATIC_ASSETS = [
   '/js/modules/gamification.js',
   '/js/modules/recurrence.js',
   '/js/modules/supabase.js',
+  '/js/modules/guest.js',
   '/data/schema.js',
   '/data/migrations.js',
   '/data/seed.js',

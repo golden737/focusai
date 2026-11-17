@@ -175,6 +175,9 @@
   .eco-actions,.meeting-list-actions { width:100%; }
   .eco-actions>*,.meeting-list-actions>* { flex:1 1 auto; }
   .people-updated { font-size:.74rem; }
+  .guest-mode-banner { margin:0 0 14px; padding:10px 12px; border-radius:13px; }
+  .guest-mode-banner small { font-size:.72rem; }
+  .guest-mode-banner button { min-height:40px; padding:8px 11px; font-size:.78rem; }
 
   .survey-modal-backdrop { padding:0!important; align-items:stretch!important; }
   .survey-modal { width:100%!important; height:100dvh!important; max-height:100dvh!important; border-radius:0!important; padding:18px!important; overflow:auto; }

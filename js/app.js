@@ -52,24 +52,23 @@ window.FlowApp = (() => {
 
       // 1. Restaurar preferencias del usuario (tema, sidebar, apiKey…)
       await FlowState.restore();
+      const guestMode = await FlowGuest.restore();
 
       // 2. Aplicar tema y color antes de renderizar
       _applyTheme(FlowState.get('user.theme') || 'dark');
       _applyAccent(FlowState.get('user.id') ? FlowState.get('user.accentColor') : null);
 
-      // 3. Verificar conexión con Neon
-      _showLoader('Cargando datos…');
-      await FlowStorage.init();
-
-      // 4. Cargar datos desde Neon al estado global
-      _showLoader('Sincronizando…');
-      await _loadAllData();
+      // La vista de invitado no consulta información de una organización ni de una cuenta.
+      if (!guestMode) {
+        _showLoader('Cargando datos…');
+        await FlowStorage.init();
+        _showLoader('Sincronizando…');
+        await _loadAllData();
+      }
 
       // 5. Inicializar módulos en paralelo (los que no dependen de la UI)
-      await Promise.allSettled([
-        FlowNotifications.init(),
-        FlowGamification.init(),
-        FlowRecurrence.expandUpcoming(),
+      if (!guestMode) await Promise.allSettled([
+        FlowNotifications.init(), FlowGamification.init(), FlowRecurrence.expandUpcoming(),
       ]);
 
       // 6. Montar componentes globales de la UI
@@ -78,18 +77,19 @@ window.FlowApp = (() => {
       _mountToasts();
       _bindGlobalShortcuts();
       _bindServiceWorkerMessages();
+      FlowGuest.installProtection();
 
       // 7. Generar badges de tareas pendientes
       _updateTaskBadge();
 
       // 7.5 Inicializar auth
-      await _initAuth();
+      if (!guestMode) await _initAuth();
 
       // 8. Arrancar el router (navega a la vista inicial)
       FlowRouter.init();
 
       // 9. Si tiene API key, pedir a la IA que analice el día
-      if (FlowState.get('ai.apiKey')) {
+      if (!guestMode && FlowState.get('ai.apiKey')) {
         setTimeout(() => FlowAI.analyzeDayContext(), 1500);
       }
 
@@ -545,6 +545,7 @@ window.FlowApp = (() => {
     }
 
     FlowSupabase.onAuthChange(async (event, user) => {
+      if (FlowGuest.isActive()) return;
       if (event === 'SIGNED_OUT') {
         FlowState.set('user.id', null);
         FlowState.set('user.email', null);
@@ -577,6 +578,12 @@ window.FlowApp = (() => {
   }
 
   async function logout() {
+    if (FlowGuest.isActive()) {
+      FlowGuest.exit();
+      _applyAccent(null);
+      FlowRouter.navigate('login');
+      return;
+    }
     if (FlowSupabase.isConfigured()) {
       await FlowSupabase.signOut();
     }

@@ -3,7 +3,7 @@ window.FlowSupabase = (() => {
   const listeners = new Set();
   let currentUser = null;
   let teamPoll = null;
-  async function api(path, opts={}) { const r=await fetch(path,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(opts.headers||{})},...opts}); const b=await r.json().catch(()=>({})); if(!r.ok) throw new Error(b.error||'Error del servidor'); return b; }
+  async function api(path, opts={}) { if(window.FlowGuest?.isActive()&&!['GET','HEAD'].includes(String(opts.method||'GET').toUpperCase()))throw new Error('Inicia sesión para realizar esta acción.'); const r=await fetch(path,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(opts.headers||{})},...opts}); const b=await r.json().catch(()=>({})); if(!r.ok) throw new Error(b.error||'Error del servidor'); return b; }
   function isConfigured(){return true;}
   function getClient(){return null;}
   async function signUp(email,password,name){const d=await api('/api/auth/signup',{method:'POST',body:JSON.stringify({email,password,name})});currentUser=d.user;listeners.forEach(cb=>cb('SIGNED_IN',currentUser));window.dispatchEvent(new Event('focusai:authenticated'));return d;}

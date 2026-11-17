@@ -12,11 +12,12 @@ window.FlowStorage = (() => {
   async function init(){ await request('/api/health'); }
   async function getAll(storeName){ valid(storeName); return request(`/api/data/${encodeURIComponent(storeName)}`); }
   async function get(storeName,key){ valid(storeName); return request(`/api/data/${encodeURIComponent(storeName)}/${encodeURIComponent(key)}`); }
-  async function save(storeName,record){ valid(storeName); return request(`/api/data/${encodeURIComponent(storeName)}`,{method:'POST',body:JSON.stringify(record)}); }
+  function requireWritable(){ if(window.FlowGuest?.isActive()) throw new Error('Inicia sesión para modificar o guardar información.'); }
+  async function save(storeName,record){ requireWritable(); valid(storeName); return request(`/api/data/${encodeURIComponent(storeName)}`,{method:'POST',body:JSON.stringify(record)}); }
   async function saveMany(storeName,records){ const out=[]; for(const r of records) out.push(await save(storeName,r)); return out; }
-  async function remove(storeName,key){ valid(storeName); return request(`/api/data/${encodeURIComponent(storeName)}/${encodeURIComponent(key)}`,{method:'DELETE'}); }
+  async function remove(storeName,key){ requireWritable(); valid(storeName); return request(`/api/data/${encodeURIComponent(storeName)}/${encodeURIComponent(key)}`,{method:'DELETE'}); }
   async function removeMany(storeName,keys){ for(const key of keys) await remove(storeName,key); }
-  async function clear(storeName){ valid(storeName); return request(`/api/data/${encodeURIComponent(storeName)}`,{method:'DELETE'}); }
+  async function clear(storeName){ requireWritable(); valid(storeName); return request(`/api/data/${encodeURIComponent(storeName)}`,{method:'DELETE'}); }
   async function count(storeName){ return (await getAll(storeName)).length; }
   async function getByIndex(storeName,indexName,value){ return (await getAll(storeName)).filter(r=>String(r[indexName])===String(value)); }
   async function getByDateRange(storeName,indexName,start,end){ const a=start instanceof Date?start.toISOString():String(start), b=end instanceof Date?end.toISOString():String(end); return (await getAll(storeName)).filter(r=>r[indexName] && String(r[indexName])>=a && String(r[indexName])<=b); }
