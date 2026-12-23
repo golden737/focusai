@@ -31,7 +31,7 @@ const fmtDate = (key,options) => new Intl.DateTimeFormat('es',options).format(da
 const today = () => dateKey();
 const minutes = n => { n=Math.max(0,Math.round(n||0)); return n>=60 ? `${Math.floor(n/60)} h${n%60?' '+n%60+' min':''}` : `${n} min`; };
 const storeKey='focus-ai-time-v1', timerKey='focus-ai-time-timer-v1';
-function emptySpace() { return {version:1, tasks:[], events:[], projects:[], habits:[], habitLogs:[], goals:[], logs:[], demo:false, theme:'dark', reminders:false}; }
+function emptySpace() { return {version:2, tasks:[], events:[], projects:[], habits:[], habitLogs:[], goals:[], logs:[], reviews:[], preferences:{dailyFocusMin:90,workStart:'09:00',workEnd:'18:00'}, demo:false, theme:'dark', reminders:false}; }
 function sample() {
   const d=today(), s=emptySpace(); s.demo=true;
   s.projects=[{id:'p1',title:'Proyecto personal'},{id:'p2',title:'Aprendizaje'}];
@@ -52,7 +52,7 @@ function sample() {
   return s;
 }
 function normalize(raw) {
-  if (!raw || raw.version!==1 || typeof raw!=='object') throw new Error('El archivo no es un espacio válido de Focus AI.');
+  if (!raw || ![1,2].includes(raw.version) || typeof raw!=='object') throw new Error('El archivo no es un espacio válido de Focus AI.');
   const out=emptySpace();
   for (const k of ['tasks','events','projects','habits','habitLogs','goals','logs']) {
     if (raw[k] !== undefined && !Array.isArray(raw[k])) throw new Error('Formato inválido: '+k);
@@ -64,13 +64,20 @@ function normalize(raw) {
   out.tasks=out.tasks.map(t=>({id:t.id,title:str(t.title),description:str(t.description),priority:['high','medium','low','none'].includes(t.priority)?t.priority:'none',
     dueDate:validDay(t.dueDate)?t.dueDate:'',projectId:str(t.projectId),completed:!!t.completed,archived:!!t.archived,
     estimatedMin:number(t.estimatedMin,1440),repeat:['daily','weekdays','weekly'].includes(t.repeat)?t.repeat:'none',parentId:str(t.parentId),
-    subtasks:(Array.isArray(t.subtasks)?t.subtasks:[]).filter(s=>s&&typeof s.id==='string').map(s=>({id:s.id,title:str(s.title),completed:!!s.completed}))}));
+    status:FocusWorkspace.taskState(t),completedAt:validDay(t.completedAt)?t.completedAt:'',tags:(Array.isArray(t.tags)?t.tags:[]).filter(x=>typeof x==='string').slice(0,12).map(x=>x.slice(0,40)),
+    goalId:str(t.goalId),subtasks:(Array.isArray(t.subtasks)?t.subtasks:[]).filter(s=>s&&typeof s.id==='string').map(s=>({id:s.id,title:str(s.title),completed:!!s.completed}))}));
   out.events=out.events.filter(e=>validDay(e.date)&&Number.isFinite(FocusPlanner.toMinutes(e.time))).map(e=>({id:e.id,title:str(e.title),date:e.date,time:e.time,
-    duration:number(e.duration,1440)||30,projectId:str(e.projectId),taskId:str(e.taskId)}));
-  for (const k of ['projects','habits']) out[k]=out[k].map(x=>({id:x.id,title:str(x.title)}));
-  out.goals=out.goals.map(g=>({id:g.id,title:str(g.title),targetDate:validDay(g.targetDate)?g.targetDate:'',progress:number(g.progress,100)}));
+    duration:number(e.duration,1440)||30,projectId:str(e.projectId),taskId:str(e.taskId),seriesId:str(e.seriesId)}));
+  out.projects=out.projects.map(x=>({id:x.id,title:str(x.title),description:str(x.description),status:['active','paused','completed'].includes(x.status)?x.status:'active'}));
+  out.habits=out.habits.map(x=>({id:x.id,title:str(x.title),frequency:FocusWorkspace.habitDays(x)}));
+  out.goals=out.goals.map(g=>({id:g.id,title:str(g.title),targetDate:validDay(g.targetDate)?g.targetDate:'',progress:number(g.progress,100),
+    milestones:(Array.isArray(g.milestones)?g.milestones:[]).filter(x=>x&&typeof x.id==='string').map(x=>({id:x.id,title:str(x.title),completed:!!x.completed}))}));
   out.habitLogs=out.habitLogs.filter(l=>validDay(l.date)).map(l=>({id:l.id,habitId:str(l.habitId),date:l.date}));
-  out.logs=out.logs.filter(l=>validDay(l.date)).map(l=>({id:l.id,date:l.date,durationMin:number(l.durationMin,1440),taskId:str(l.taskId),projectId:str(l.projectId),mode:str(l.mode)}));
+  out.logs=out.logs.filter(l=>validDay(l.date)).map(l=>({id:l.id,date:l.date,durationMin:number(l.durationMin,1440),taskId:str(l.taskId),projectId:str(l.projectId),mode:str(l.mode),note:str(l.note)}));
+  out.reviews=(Array.isArray(raw.reviews)?raw.reviews:[]).filter(r=>r&&validDay(r.date)).map(r=>({date:r.date,win:str(r.win),friction:str(r.friction),next:str(r.next),energy:number(r.energy,5)}));
+  const prefs=raw.preferences||{};
+  out.preferences={dailyFocusMin:number(prefs.dailyFocusMin||90,1440),workStart:Number.isFinite(FocusPlanner.toMinutes(prefs.workStart))?prefs.workStart:'09:00',
+    workEnd:Number.isFinite(FocusPlanner.toMinutes(prefs.workEnd))?prefs.workEnd:'18:00'};
   out.demo=!!raw.demo; out.theme=raw.theme==='light'?'light':'dark';out.reminders=!!raw.reminders;return out;
 }
 function readLocal(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } }
@@ -78,7 +85,10 @@ let space;
 try { space=readLocal(storeKey) ? normalize(readLocal(storeKey)) : sample(); } catch { space=sample(); }
 let timer=readLocal(timerKey)||{mode:'focus',duration:25,elapsed:0,startedAt:null,taskId:''};
 let page='today', tab='tasks', selected=today(), week=monday(today()), filter='all', status={cloud:false,ai:false,user:null}, revision=0;
-let saveQueue=Promise.resolve(), syncConflict=false, toastTimeout, chat=[], useConnected=false, offline=false;
+let taskView='list', taskQuery='', taskProject='', taskOrder='priority', calendarView='week', projectDetail='', insightPeriod=7, habitDate=today();
+let saveQueue=Promise.resolve(), syncConflict=false, syncReason='', pendingSaves=0, toastTimeout, chat=[], useConnected=false, offline=false;
+let authReady=false, guestMode=false, authMode='login';
+try { guestMode=sessionStorage.getItem('focus-time-guest')==='1'; } catch {}
 const routes={today:'hoy',plan:'planificacion',focus:'enfoque',insights:'analisis'};
 function readRoute() {
   const [route,section]=location.hash.slice(1).split('/');
@@ -103,11 +113,19 @@ function save() {
   }
   if (syncConflict) { toast('Sin sincronizar. Recarga el espacio desde Ajustes.'); return; }
   const snapshot=JSON.parse(JSON.stringify(space));
+  pendingSaves++;updateSyncBadge();
   saveQueue=saveQueue.then(async()=>{
-    if (syncConflict) return;
-    try { const r=await api('space','PUT',{document:snapshot,revision});revision=r.revision; }
-    catch(e) { syncConflict=true;toast(e.status===409?e.message:'No se pudo sincronizar. Exporta tus cambios antes de recargar.'); }
+    try {
+      if(syncConflict)return;
+      const r=await api('space','PUT',{document:snapshot,revision});revision=r.revision;
+    } catch(e) { syncConflict=true;syncReason=e.status===409?'conflict':'network';toast(e.status===409?e.message:'No se pudo sincronizar. Exporta tus cambios antes de recargar.'); }
+    finally {pendingSaves--;updateSyncBadge();}
   });
+}
+function syncLabel() {return !status.user?'Local':syncConflict?'Sin sincronizar':pendingSaves?'Guardando…':'Sincronizado';}
+function updateSyncBadge() {
+  const badge=$('#sync-badge');if(!badge)return;
+  badge.textContent=syncLabel();badge.classList.toggle('sync-error',syncConflict);
 }
 const scopedTimerKey = () => timerKey+(status.user?':'+status.user.id:'');
 function persistTimer() { try { localStorage.setItem(scopedTimerKey(),JSON.stringify(timer)); } catch {} }
@@ -149,19 +167,20 @@ function updateTimer() {
 }
 function toggleTimer() {
   if (timer.startedAt) { timer.elapsed=elapsed();timer.startedAt=null; }
-  else timer.startedAt=Date.now();
+  else {timer.startedAt=Date.now();if(!timer.sessionStartedAt)timer.sessionStartedAt=timer.startedAt;}
   persistTimer();render();
 }
 function finishTimer(complete=false) {
   const seconds=complete?timer.duration*60:elapsed();
   if (seconds>0&&!isBreak()) {
-    space.logs.push({id:uid(),date:today(),durationMin:Math.max(1,Math.round(seconds/60)),taskId:timer.taskId||'',mode:timer.mode});
+    space.logs.push({id:uid(),date:dateKey(new Date(timer.sessionStartedAt||Date.now())),durationMin:Math.max(1,Math.round(seconds/60)),
+      taskId:timer.taskId||'',projectId:space.tasks.find(t=>t.id===timer.taskId)?.projectId||timer.projectId||'',mode:timer.mode,note:timer.sessionLabel||''});
     save();toast('Sesión de enfoque guardada.');
   } else toast(isBreak()?'Descanso finalizado.':'Sesión reiniciada.');
   timer={mode:isBreak()?'focus':timer.mode,duration:isBreak()?25:timer.duration,elapsed:0,startedAt:null,taskId:timer.taskId||''};persistTimer();render();
 }
 function head(title,sub,action='') { return `<div class="panel-head"><div><h2>${title}</h2><p>${sub}</p></div>${action}</div>`; }
-function crumb(label) { return `<div class="breadcrumb"><div class="crumb-left">Mi espacio ${icon('chevron')} <strong>${label}</strong>${space.demo?'<span class="pill demo-pill">Ejemplo</span>':''}</div><div class="date-label">${icon('calendar')}${esc(fmtDate(today(),{weekday:'long',day:'numeric',month:'long'}))}</div></div>`; }
+function crumb(label) { return `<div class="breadcrumb"><div class="crumb-left">Mi espacio ${icon('chevron')} <strong>${label}</strong>${space.demo?'<span class="pill demo-pill">Ejemplo</span>':''}</div><div class="date-label"><button id="sync-badge" class="sync-badge ${syncConflict?'sync-error':''}" data-action="settings">${syncLabel()}</button>${icon('calendar')}${esc(fmtDate(today(),{weekday:'long',day:'numeric',month:'long'}))}</div></div>`; }
 function metric(name,value,ico,color,note) { return `<div class="metric"><div class="metric-icon ${color}">${icon(ico)}</div><div><div class="metric-value">${value}</div><div class="metric-label">${name}</div></div><span class="metric-note">${note}</span></div>`; }
 const sumLogs = logs => logs.reduce((a,l)=>a+(Number(l.durationMin)||0),0);
 function weekChart(end=today()) {
@@ -195,13 +214,17 @@ function taskRow(t) {
   const sub=Array.isArray(t.subtasks)?t.subtasks:[];
   return `<div class="task-row"><button class="check ${t.completed?'checked':''}" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="${t.completed?'Marcar pendiente':'Completar tarea'}">${t.completed?icon('check'):''}</button>
     <div class="task-content ${t.completed?'done':''} clickable" data-action="edit" data-kind="tasks" data-id="${esc(t.id)}" role="button" tabindex="0">
-      <div class="item-title">${esc(t.title)}</div><div class="item-meta">${esc(t.projectId?project(t.projectId):t.dueDate?fmtDate(t.dueDate,{day:'numeric',month:'short'}):'Sin fecha')}${t.estimatedMin?' · '+Number(t.estimatedMin)+' min':''}${sub.length?' · '+sub.filter(s=>s.completed).length+'/'+sub.length+' pasos':''}</div></div>
+      <div class="item-title">${esc(t.title)}</div><div class="item-meta">${esc(t.projectId?project(t.projectId):'Sin proyecto')}${t.dueDate?' · '+esc(fmtDate(t.dueDate,{day:'numeric',month:'short'})):' · Sin fecha'}${t.estimatedMin?' · '+Number(t.estimatedMin)+' min':''}${sub.length?' · '+sub.filter(s=>s.completed).length+'/'+sub.length+' pasos':''}
+      ${FocusWorkspace.taskState(t)==='in_progress'?' · En curso':FocusWorkspace.taskState(t)==='blocked'?' · En espera':''}</div>
+      ${(t.tags||[]).length?`<div class="tag-list">${t.tags.map(tag=>`<span class="pill">${esc(tag)}</span>`).join('')}</div>`:''}</div>
     <span class="pill ${['high','medium','low'].includes(t.priority)?t.priority:''}">${esc(priorityLabel[t.priority]||'Sin prioridad')}</span></div>`;
 }
 function todayPage() {
   const d=today(), tasks=space.tasks.filter(t=>t.dueDate===d&&!t.archived), done=tasks.filter(t=>t.completed).length;
   const logs=space.logs.filter(l=>l.date===d), events=space.events.filter(e=>e.date===d);
-  const priorities=[...tasks].sort((a,b)=>Number(a.completed)-Number(b.completed)||(['high','medium','low','none'].indexOf(a.priority)-['high','medium','low','none'].indexOf(b.priority))).slice(0,5);
+  const priorities=FocusWorkspace.sortTasks(space.tasks.filter(t=>!t.archived&&((t.dueDate&&t.dueDate<=d)||t.status==='in_progress')),'priority')
+    .sort((a,b)=>Number(a.completed)-Number(b.completed)).slice(0,5);
+  const next=FocusWorkspace.sortTasks(space.tasks.filter(t=>!t.completed&&!t.archived&&FocusWorkspace.taskState(t)!=='blocked'&&(!t.dueDate||t.dueDate<=d)),'priority')[0];
   return crumb('Hoy')+`<section class="hero">
     <div class="hero-copy"><span class="hero-tag"><i class="status-dot"></i> CENTRO DE ENFOQUE</span>
     <h1>Tu día, en <span>foco.</span></h1>
@@ -209,13 +232,18 @@ function todayPage() {
     <div class="hero-actions">${timerButton()}<button class="btn secondary" data-action="smart-plan">${icon('spark')} Planificar mi día</button></div></div>
     ${orbit()}</section>
     <section class="metrics" aria-label="Resumen de hoy">
-    ${metric('Tiempo enfocado',minutes(sumLogs(logs)),'clock','cyan','Hoy')}
+    ${metric('Tiempo enfocado',minutes(sumLogs(logs)),'clock','cyan','Meta '+minutes(space.preferences.dailyFocusMin))}
     ${metric('Tareas completadas',done+' / '+tasks.length,'check','green','Hoy')}
     ${metric('Bloques previstos',String(events.length),'calendar','','Hoy')}</section>
+    ${space.reviews.find(r=>r.date===shift(d,-1)&&r.next)?`<div class="notice">Tu prioridad de ayer para hoy · ${esc(space.reviews.find(r=>r.date===shift(d,-1)).next)}</div>`:''}
+    <div class="capture-bar"><div class="capture-icon">${icon('plus')}</div><form id="capture-form"><input name="title" aria-label="Captura rápida de tarea" placeholder="Captura una tarea sin salir de aquí…" required maxlength="160"><button class="btn small" type="submit">Guardar</button></form>
+      <button class="btn small ghost" data-action="daily-review">Cerrar el día</button></div>
     <div class="section-grid"><section class="panel">
     ${head('Agenda de hoy','Tus bloques de tiempo programados.',`<button class="btn small ghost" data-action="new" data-kind="events">${icon('plus')} Bloque</button>`)}
     ${dayMap(events)}${timeline(events)}</section>
-    <div class="stack"><section class="panel">
+    <div class="stack">${next?`<section class="next-card"><span class="eyebrow">SIGUIENTE ENFOQUE</span><div class="next-title">${esc(next.title)}</div>
+      <div class="item-meta">${esc(next.projectId?project(next.projectId):'Sin proyecto')} · ${Number(next.estimatedMin)||25} min estimados</div>
+      <button class="btn small primary" data-action="focus-task" data-id="${esc(next.id)}">${icon('play')} Preparar sesión</button></section>`:''}<section class="panel">
     ${head('Prioridades','Lo que tienes para hoy.',`<button class="btn small ghost" data-action="new" data-kind="tasks">${icon('plus')} Tarea</button>`)}
     ${priorities.length?priorities.map(taskRow).join(''):'<div class="empty">No tienes tareas para hoy.</div>'}</section>
     <section class="panel">${head('Pulso semanal','Minutos de enfoque · últimos 7 días',`<button class="btn small ghost" data-page="insights" aria-label="Ver análisis">${icon('arrow')}</button>`)}
@@ -228,33 +256,86 @@ function pageHead(kicker,title,subtitle,action='') {
 }
 function newButton(kind) { return `<button class="btn primary" data-action="new" data-kind="${kind}">${icon('plus')} Crear ${kinds[kind]}</button>`; }
 function editButton(kind,id) { return `<button class="btn small ghost" data-action="edit" data-kind="${kind}" data-id="${esc(id)}">Editar</button>`; }
+function filteredTasks() {
+  return FocusWorkspace.filterTasks(space.tasks,{filter,query:taskQuery,projectId:taskProject,order:taskOrder,date:today()});
+}
+function taskResults() {
+  const tasks=filteredTasks();
+  if(taskView==='board') return `<div class="board">${FocusWorkspace.states.map(state=>{
+    const items=tasks.filter(t=>FocusWorkspace.taskState(t)===state);
+    return `<section class="board-column" data-state="${state}"><div class="board-heading"><span class="state-dot ${state}"></span>${FocusWorkspace.labels[state]} <b>${items.length}</b></div>
+      ${items.map(t=>`<article class="board-card" draggable="true" data-task-id="${esc(t.id)}">${taskRow(t)}
+        <label class="board-move">Mover a <select data-action-select="task-state" data-id="${esc(t.id)}" aria-label="Estado de ${esc(t.title)}">
+        ${FocusWorkspace.states.map(s=>`<option value="${s}" ${state===s?'selected':''}>${FocusWorkspace.labels[s]}</option>`).join('')}</select></label></article>`).join('')||'<div class="empty">Sin tareas</div>'}</section>`;
+  }).join('')}</div>`;
+  return `<section class="panel">${tasks.length?tasks.map(taskRow).join(''):'<div class="empty">No hay tareas que coincidan con estos filtros.</div>'}</section>`;
+}
+function taskWorkspace() {
+  return `<div class="task-tools"><div class="filter-row">${[['all','Todas'],['pending','Pendientes'],['today','Hoy'],['overdue','Vencidas'],['inbox','Sin fecha'],['done','Hechas']].map(([k,l])=>`<button class="tab ${filter===k?'active':''}" data-action="filter" data-value="${k}">${l}</button>`).join('')}</div>
+    <div class="tool-line"><input id="task-query" placeholder="Buscar tareas…" aria-label="Buscar tareas" value="${esc(taskQuery)}">
+    <select id="task-project" aria-label="Filtrar por proyecto"><option value="">Todos los proyectos</option>${space.projects.map(p=>`<option value="${esc(p.id)}" ${taskProject===p.id?'selected':''}>${esc(p.title)}</option>`).join('')}</select>
+    <select id="task-order" aria-label="Ordenar tareas">${[['priority','Prioridad'],['date','Fecha'],['name','Nombre']].map(([k,l])=>`<option value="${k}" ${taskOrder===k?'selected':''}>${l}</option>`).join('')}</select>
+    <div class="segmented">${[['list','Lista'],['board','Tablero']].map(([k,l])=>`<button class="${taskView===k?'active':''}" data-action="task-view" data-value="${k}">${l}</button>`).join('')}</div></div></div>
+    <div id="task-results">${taskResults()}</div>`;
+}
+function calendarGrid(days) {
+  const layout=FocusWorkspace.calendarLayout(space.events,days,FocusPlanner.toMinutes);
+  const start=Math.max(0,Math.floor(Math.min(480,...layout.map(x=>x.start))/60)*60);
+  const end=Math.min(1440,Math.ceil(Math.max(1200,...layout.map(x=>x.end))/60)*60);
+  const hours=Array.from({length:(end-start)/60},(_,i)=>start+i*60), height=hours.length*56;
+  return `<div class="calendar-scroll"><div class="calendar-grid" style="--hours:${hours.length};--grid-height:${height}px">
+    <div class="calendar-corner"></div>${days.map(d=>`<div class="calendar-day ${d===today()?'today':''}"><span>${esc(fmtDate(d,{weekday:'short'}))}</span><strong>${dayDate(d).getDate()}</strong></div>`).join('')}
+    <div class="calendar-hours">${hours.map(m=>`<div>${FocusPlanner.toTime(m)}</div>`).join('')}</div>
+    ${days.map((d,di)=>`<div class="calendar-column">${hours.map((m,hi)=>`<button class="calendar-slot" tabindex="${di===0&&hi===0?0:-1}" data-action="calendar-slot" data-date="${d}" data-time="${FocusPlanner.toTime(m)}" aria-label="Crear bloque ${d} a las ${FocusPlanner.toTime(m)}"></button>`).join('')}
+      ${layout.filter(x=>x.day===d).map(x=>`<button class="calendar-event ${Number(x.event.duration)<45?'compact':''}" title="${esc(x.event.title+' · '+x.event.time)}" data-action="edit" data-kind="events" data-id="${esc(x.event.id)}"
+        style="top:${(x.start-start)/60*56}px;height:${Math.max(20,(Math.min(end,x.end)-x.start)/60*56-2)}px;left:${x.lane/x.columns*100}%;width:calc(${100/x.columns}% - 3px)">
+        <strong>${esc(x.event.title)}</strong><span>${esc(x.event.time)} · ${Number(x.event.duration)||30}m</span></button>`).join('')}</div>`).join('')}
+    </div></div>`;
+}
 function planPage() {
   let content='';
   if (tab==='tasks') {
-    const tasks=space.tasks.filter(t=>!t.archived&&(filter==='all'||(filter==='done'?t.completed:!t.completed)));
-    content=`<div class="filter-row">${[['all','Todas'],['pending','Pendientes'],['done','Completadas']].map(([k,l])=>`<button class="tab ${filter===k?'active':''}" data-action="filter" data-value="${k}">${l}</button>`).join('')}</div>
-      <section class="panel">${tasks.length?tasks.map(taskRow).join(''):'<div class="empty">No hay tareas en esta vista.</div>'}</section>`;
+    content=taskWorkspace();
   } else if (tab==='events') {
     const days=Array.from({length:7},(_,i)=>shift(week,i));
-    content=`<section class="panel">${head('Agenda semanal',fmtDate(week,{day:'numeric',month:'long'})+' – '+fmtDate(shift(week,6),{day:'numeric',month:'long'}),
+    content=`<section class="panel calendar-panel">${head('Agenda semanal',fmtDate(week,{day:'numeric',month:'long'})+' – '+fmtDate(shift(week,6),{day:'numeric',month:'long'}),
       `<div class="button-row"><button class="btn small" data-action="week-prev" aria-label="Semana anterior">‹</button><button class="btn small" data-action="week-today">Hoy</button><button class="btn small" data-action="week-next" aria-label="Semana siguiente">›</button></div>`)}
-      <div class="week-strip">${days.map(d=>`<button class="day-btn ${selected===d?'active':''}" data-action="select-day" data-value="${d}"><span>${esc(fmtDate(d,{weekday:'short'}))}</span><strong>${dayDate(d).getDate()}</strong></button>`).join('')}</div>
-      ${timeline(space.events.filter(e=>e.date===selected))}</section>`;
+      <div class="segmented calendar-switch">${[['week','Semana'],['day','Día']].map(([v,l])=>`<button class="${calendarView===v?'active':''}" data-action="calendar-view" data-value="${v}">${l}</button>`).join('')}</div>
+      ${calendarView==='week'?calendarGrid(days):`<div class="week-strip">${days.map(d=>`<button class="day-btn ${selected===d?'active':''}" data-action="select-day" data-value="${d}"><span>${esc(fmtDate(d,{weekday:'short'}))}</span><strong>${dayDate(d).getDate()}</strong></button>`).join('')}</div>
+      ${dayMap(space.events.filter(e=>e.date===selected))}${timeline(space.events.filter(e=>e.date===selected))}`}</section>`;
   } else if (tab==='projects') {
-    content=`<section class="panel">${space.projects.length?space.projects.map(p=>{
+    const detail=space.projects.find(p=>p.id===projectDetail);
+    if(detail) {
+      const tasks=FocusWorkspace.sortTasks(space.tasks.filter(t=>t.projectId===detail.id),'priority');
+      const done=tasks.filter(t=>t.completed).length;
+      content=`<section class="panel"><button class="btn small ghost" data-action="project-back">‹ Todos los proyectos</button>
+        ${head(esc(detail.title),esc(detail.description||'Tareas y progreso del proyecto.'),editButton('projects',detail.id))}
+        <div class="progress"><span style="width:${tasks.length?done/tasks.length*100:0}%"></span></div><p class="muted">${done} de ${tasks.length} tareas completadas</p>
+        ${tasks.map(taskRow).join('')||'<div class="empty">Este proyecto aún no tiene tareas.</div>'}
+        <button class="btn small ghost" data-action="project-task" data-id="${esc(detail.id)}">+ Añadir tarea al proyecto</button></section>`;
+    } else content=`<section class="panel">${space.projects.length?space.projects.map(p=>{
       const tasks=space.tasks.filter(t=>t.projectId===p.id),done=tasks.filter(t=>t.completed).length;
-      return `<div class="list-line"><div class="item-icon">${icon('folder')}</div><div class="grow"><div class="item-title">${esc(p.title)}</div><div class="item-meta">${done} de ${tasks.length} tareas completadas</div></div>${editButton('projects',p.id)}</div>`;
+      return `<div class="list-line"><div class="item-icon">${icon('folder')}</div><div class="grow"><button class="text-link" data-action="project-open" data-id="${esc(p.id)}">${esc(p.title)}</button><div class="item-meta">${done} de ${tasks.length} tareas · ${esc({active:'Activo',paused:'En pausa',completed:'Finalizado'}[p.status]||'Activo')}</div>
+        <div class="progress"><span style="width:${tasks.length?done/tasks.length*100:0}%"></span></div></div>${editButton('projects',p.id)}</div>`;
     }).join(''):'<div class="empty">Crea un proyecto para agrupar tus tareas.</div>'}</section>`;
   } else if (tab==='habits') {
-    content=`<section class="panel">${head('Hábitos de hoy','Marca cada hábito cuando lo completes.')}
+    const days=Array.from({length:7},(_,i)=>shift(habitDate,i-6));
+    content=`<section class="panel">${head('Seguimiento de hábitos','Marca los días completados y observa tu racha.',
+      `<div class="button-row"><button class="btn small" data-action="habit-week-prev">‹</button><button class="btn small" data-action="habit-today">Hoy</button><button class="btn small" data-action="habit-week-next">›</button></div>`)}
+      <div class="habit-days">${days.map(d=>`<span>${esc(fmtDate(d,{weekday:'short'}))}<b>${dayDate(d).getDate()}</b></span>`).join('')}</div>
       ${space.habits.length?space.habits.map(h=>{
-        const checked=space.habitLogs.some(l=>l.habitId===h.id&&l.date===today());
-        return `<div class="list-line"><button class="check ${checked?'checked':''}" data-action="habit-toggle" data-id="${esc(h.id)}" aria-label="Cambiar estado de hábito">${checked?icon('check'):''}</button><div class="grow item-title">${esc(h.title)}</div>${editButton('habits',h.id)}</div>`;
+        const streak=FocusWorkspace.habitStreak(h,space.habitLogs,today());
+        return `<div class="habit-row"><div class="grow"><div class="item-title">${esc(h.title)}</div><div class="item-meta">Racha: ${streak} días previstos · ${esc({daily:'Diario',weekdays:'Laborables',weekends:'Fin de semana'}[FocusWorkspace.habitDays(h)])}</div></div>
+          <div class="habit-cells">${days.map(d=>{
+            const checked=space.habitLogs.some(l=>l.habitId===h.id&&l.date===d),due=FocusWorkspace.habitDue(h,d);
+            return `<button class="habit-cell ${checked?'checked':''}" data-action="habit-toggle" data-id="${esc(h.id)}" data-date="${d}" ${!due||d>today()?'disabled':''} aria-label="${esc(h.title)} ${d}">${checked?icon('check'):''}</button>`;
+          }).join('')}</div>${editButton('habits',h.id)}</div>`;
       }).join(''):'<div class="empty">Todavía no tienes hábitos.</div>'}</section>`;
   } else {
     content=`<section class="panel">${space.goals.length?space.goals.map(g=>`<div class="list-line"><div class="item-icon">${icon('target')}</div><div class="grow"><div class="item-title">${esc(g.title)}</div>
-      <div class="item-meta">${Number(g.progress)||0}% · ${g.targetDate?esc(fmtDate(g.targetDate,{day:'numeric',month:'short'})):'Sin fecha'}</div>
-      <div class="progress"><span style="width:${Math.min(100,Math.max(0,Number(g.progress)||0))}%"></span></div></div>${editButton('goals',g.id)}</div>`).join(''):'<div class="empty">Todavía no tienes metas.</div>'}</section>`;
+      <div class="item-meta">${FocusWorkspace.goalProgress(g)}% · ${g.targetDate?esc(fmtDate(g.targetDate,{day:'numeric',month:'short'})):'Sin fecha'}</div>
+      <div class="progress"><span style="width:${FocusWorkspace.goalProgress(g)}%"></span></div>
+      ${(g.milestones||[]).map(m=>`<label class="milestone"><input type="checkbox" data-goal="${esc(g.id)}" data-milestone="${esc(m.id)}" ${m.completed?'checked':''}> ${esc(m.title)}</label>`).join('')}</div>${editButton('goals',g.id)}</div>`).join(''):'<div class="empty">Todavía no tienes metas.</div>'}</section>`;
   }
   return crumb('Planificación')+pageHead('ORGANIZAR','Planificación','Distribuye tu tiempo y da seguimiento a tus compromisos.',newButton(tab))+
     `<div class="tabs" aria-label="Secciones de planificación">${Object.entries(tabLabels).map(([k,l])=>`<button class="tab ${tab===k?'active':''}" data-action="tab" data-value="${k}">${l}</button>`).join('')}</div>`+content;
@@ -264,31 +345,93 @@ function focusPage() {
   const logs=[...space.logs].sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,8);
   return crumb('Enfoque')+pageHead('CONCENTRACIÓN','Espacio de enfoque','Dedica una sesión a una sola actividad y registra tu tiempo.')+
     `<div class="focus-layout"><section class="panel focus-stage">
-      <div class="tabs">${[['focus','25 min'],['deep','50 min'],['stopwatch','Cronómetro'],['break5','Pausa 5 min'],['break15','Pausa 15 min']].map(([m,l])=>`<button class="tab ${timer.mode===m||(timer.mode==='break'&&m==='break'+timer.duration)?'active':''}" data-action="timer-mode" data-value="${m}" ${timer.startedAt||timer.elapsed?'disabled':''}>${l}</button>`).join('')}</div>
+      <div class="tabs">${[['focus','25 min'],['deep','50 min'],['stopwatch','Cronómetro'],['break5','Pausa 5 min'],['break15','Pausa 15 min']].map(([m,l])=>`<button class="tab ${timer.mode===m||(timer.mode==='break'&&m==='break'+timer.duration)?'active':''}" data-action="timer-mode" data-value="${m}" ${timer.startedAt||timer.elapsed?'disabled':''}>${l}</button>`).join('')}
+        <button class="tab ${timer.mode==='custom'?'active':''}" data-action="custom-timer" ${timer.startedAt||timer.elapsed?'disabled':''}>Personalizar</button></div>
       ${orbit()}<div class="field" style="width:min(100%,380px)"><label for="timer-task">Tarea de la sesión</label>
       <select id="timer-task" ${timer.startedAt||timer.elapsed||isBreak()?'disabled':''}><option value="">Sin tarea vinculada</option>${opts}</select></div>
+      ${timer.sessionLabel?`<p class="notice">Bloque: ${esc(timer.sessionLabel)}</p>`:''}
       <div class="button-row">${timerButton()}<button class="btn" data-action="timer-finish" ${timer.startedAt||timer.elapsed?'':'disabled'}>${icon('stop')} Finalizar y guardar</button></div>
     </section><section class="panel">${head('Sesiones recientes','Historial de tiempo registrado.')}
       ${logs.length?logs.map(l=>`<div class="list-line"><div class="item-icon cyan">${icon('clock')}</div><div class="grow"><div class="item-title">${minutes(l.durationMin)}</div>
-      <div class="item-meta">${esc(l.date)} · ${esc(space.tasks.find(t=>t.id===l.taskId)?.title||'Enfoque general')}</div></div></div>`).join(''):'<div class="empty">Las sesiones guardadas aparecerán aquí.</div>'}
-      <button class="btn small ghost" data-action="manual-log">${icon('plus')} Registrar tiempo manual</button>
+      <div class="item-meta">${esc(l.date)} · ${esc(space.tasks.find(t=>t.id===l.taskId)?.title||'Enfoque general')}</div></div><button class="btn small ghost" data-action="log-edit" data-id="${esc(l.id)}">Editar</button></div>`).join(''):'<div class="empty">Las sesiones guardadas aparecerán aquí.</div>'}
+      <div class="button-row"><button class="btn small ghost" data-action="manual-log">${icon('plus')} Registrar tiempo manual</button>
+      <button class="btn small ghost" data-action="log-history">Historial completo</button></div>
     </section></div>`;
 }
+function periodChart(logs,start,count) {
+  const bucket=count===7?1:count===30?5:10;
+  const groups=Array.from({length:Math.ceil(count/bucket)},(_,i)=>{
+    const a=shift(start,i*bucket),b=shift(start,Math.min(count-1,(i+1)*bucket-1));
+    return {a,b,value:sumLogs(logs.filter(l=>l.date>=a&&l.date<=b))};
+  });
+  const max=Math.max(1,...groups.map(g=>g.value));
+  return `<div class="weekly-bars" role="img" aria-label="Tiempo de enfoque por período">${groups.map(g=>`<div class="bar-column" title="${g.a} – ${g.b}: ${minutes(g.value)}"><div class="bar current" style="height:${Math.max(3,g.value/max*90)}%"></div></div>`).join('')}</div>
+    <div class="bar-labels">${groups.map(g=>`<span>${count===7?esc(fmtDate(g.a,{weekday:'short'})):dayDate(g.a).getDate()+'/'+(dayDate(g.a).getMonth()+1)}</span>`).join('')}</div>`;
+}
 function insightsPage() {
-  const last7=space.logs.filter(l=>l.date>=shift(today(),-6)&&l.date<=today());
-  const completed=space.tasks.filter(t=>t.completed).length;
-  const byProject=space.projects.map(p=>({title:p.title,mins:sumLogs(last7.filter(l=>space.tasks.find(t=>t.id===l.taskId)?.projectId===p.id||l.projectId===p.id))})).filter(p=>p.mins>0).sort((a,b)=>b.mins-a.mins);
-  const total=sumLogs(last7);
-  return crumb('Análisis')+pageHead('SEGUIMIENTO','Análisis de tiempo','Observa cómo distribuyes tu atención durante la semana.')+
-    `<section class="metrics">${metric('Enfoque semanal',minutes(total),'clock','cyan','7 días')}
-      ${metric('Sesiones',String(last7.length),'target','','7 días')}
-      ${metric('Tareas completadas',String(completed),'check','green','Total')}</section>
-      <div class="section-grid"><section class="panel">${head('Actividad diaria','Minutos de enfoque de los últimos 7 días.')}${weekChart()}</section>
-      <section class="panel">${head('Tiempo por proyecto','Sesiones vinculadas · últimos 7 días')}
-      ${byProject.length?byProject.map(p=>`<div class="list-line"><div class="grow"><div class="item-title">${esc(p.title)}</div><div class="progress"><span style="width:${p.mins/Math.max(1,total)*100}%"></span></div></div><strong>${minutes(p.mins)}</strong></div>`).join(''):'<div class="empty">Vincula sesiones a tareas de un proyecto para ver su distribución.</div>'}</section></div>`;
+  const start=shift(today(),1-insightPeriod),previous=shift(start,-insightPeriod);
+  const summary=FocusWorkspace.summarize(space.logs,start,today()),prev=FocusWorkspace.summarize(space.logs,previous,shift(start,-1));
+  const {logs,total,sessions}=summary;
+  const byProject=space.projects.map(p=>({title:p.title,mins:sumLogs(logs.filter(l=>(l.projectId||space.tasks.find(t=>t.id===l.taskId)?.projectId)===p.id))})).filter(p=>p.mins>0).sort((a,b)=>b.mins-a.mins);
+  const completed=space.tasks.filter(t=>t.completedAt&&t.completedAt>=start&&t.completedAt<=today()).length;
+  const delta=prev.total?Math.round((total-prev.total)/prev.total*100):null;
+  const reviews=space.reviews.filter(r=>r.date>=start&&r.date<=today()).sort((a,b)=>b.date.localeCompare(a.date));
+  const goal=space.preferences.dailyFocusMin*insightPeriod;
+  const streak=FocusWorkspace.focusStreak(space.logs,today()),allMinutes=sumLogs(space.logs);
+  const achievements=[['Primera sesión',space.logs.length>=1],['10 sesiones',space.logs.length>=10],['7 días de enfoque',FocusWorkspace.longestFocusStreak(space.logs)>=7],['1.000 min',allMinutes>=1000]];
+  return crumb('Análisis')+pageHead('SEGUIMIENTO','Análisis de tiempo','Revisa tu enfoque, la distribución por proyecto y tus avances.',
+    `<button class="btn" data-action="export-report">Exportar CSV</button>`)+
+    `<div class="tabs">${[7,30,90].map(n=>`<button class="tab ${insightPeriod===n?'active':''}" data-action="insight-period" data-value="${n}">${n} días</button>`).join('')}</div>
+    <section class="metrics">${metric('Tiempo de enfoque',minutes(total),'clock','cyan',delta===null?'Sin período previo':(delta>0?'+':'')+delta+'% vs. anterior')}
+      ${metric('Sesiones',String(sessions),'target','',sessions?minutes(total/sessions)+' promedio':'Sin sesiones')}
+      ${metric('Tareas completadas',String(completed),'check','green','Con fecha de cierre')}</section>
+      <div class="section-grid"><section class="panel">${head('Actividad de enfoque','Minutos registrados en el período.')}${periodChart(logs,start,insightPeriod)}
+      <div class="goal-summary"><div class="item-title">Meta de enfoque acumulada</div><div class="item-meta">${minutes(total)} de ${minutes(goal)} · ${Math.round(total/Math.max(1,goal)*100)}%</div>
+      <div class="progress"><span style="width:${Math.min(100,total/Math.max(1,goal)*100)}%"></span></div></div></section>
+      <section class="panel">${head('Tiempo por proyecto','Distribución de sesiones vinculadas.')}
+      ${byProject.length?byProject.map(p=>`<div class="list-line"><div class="grow"><div class="item-title">${esc(p.title)}</div><div class="progress"><span style="width:${p.mins/Math.max(1,total)*100}%"></span></div></div><strong>${minutes(p.mins)}</strong></div>`).join(''):'<div class="empty">Vincula sesiones a tareas de un proyecto para ver su distribución.</div>'}
+      ${total>sumLogs(logs.filter(l=>space.projects.some(p=>p.id===(l.projectId||space.tasks.find(t=>t.id===l.taskId)?.projectId))))?`<div class="list-line"><span class="grow muted">Sin proyecto</span><strong>${minutes(total-byProject.reduce((a,p)=>a+p.mins,0))}</strong></div>`:''}</section></div>
+      <section class="panel review-panel">${head('Constancia','Hitos de toda tu actividad.')}
+        <p class="item-title">${streak} día(s) de enfoque consecutivos</p>
+        <div class="achievement-grid">${achievements.map(([name,earned])=>`<div class="achievement ${earned?'earned':''}">${icon('target')}<strong>${name}</strong><span>${earned?'Alcanzado':'Pendiente'}</span></div>`).join('')}</div></section>
+      <section class="panel review-panel">${head('Revisiones del día','Notas guardadas durante el período.',`<button class="btn small ghost" data-action="daily-review">Revisar hoy</button>`)}
+      ${reviews.map(r=>`<div class="review-entry"><strong>${esc(r.date)}${r.energy?' · Energía '+r.energy+'/5':''}</strong>
+        ${[['Avances',r.win],['Dificultades',r.friction],['Siguiente prioridad',r.next]].filter(([,v])=>v).map(([k,v])=>`<p><b>${k}</b> ${esc(v)}</p>`).join('')}</div>`).join('')||'<div class="empty">Todavía no hay revisiones en este período.</div>'}</section>`;
+}
+function loginPage() {
+  const register=authMode==='register';
+  return `<div class="auth-layout">
+    <section class="auth-intro">
+      <div class="auth-brand"><img src="/assets/icon.svg" width="48" height="48" alt=""><span>Focus <b>AI</b></span></div>
+      <span class="hero-tag"><i class="status-dot"></i> ESPACIO PERSONAL</span>
+      <h1>Tu tiempo, <span>bajo control.</span></h1>
+      <p>Organiza tus prioridades, protege tus sesiones de enfoque y sigue tu progreso desde cualquier dispositivo.</p>
+      <div class="auth-benefits"><span>${icon('calendar')} Planificación</span><span>${icon('target')} Enfoque</span><span>${icon('chart')} Progreso</span></div>
+    </section>
+    <section class="auth-card" aria-labelledby="auth-heading">
+      <span class="eyebrow">FOCUS AI</span>
+      <h2 id="auth-heading">${register?'Crea tu cuenta':'Bienvenido de nuevo'}</h2>
+      <p class="muted">${register?'Crea un espacio personal sincronizado.':'Inicia sesión para acceder a tu espacio.'}</p>
+      <form id="auth-form">
+        <input type="hidden" name="mode" value="${authMode}">
+        ${field('Correo electrónico','email','','email','required autocomplete="email" maxlength="254"')}
+        ${field('Contraseña','password','','password',`required minlength="10" maxlength="128" autocomplete="${register?'new-password':'current-password'}"`)}
+        ${register?'<p class="muted">Usa una contraseña de al menos 10 caracteres.</p>':''}
+        <p id="auth-error" class="notice error" role="alert" hidden></p>
+        <button class="btn primary auth-submit" type="submit">${register?'Crear cuenta':'Iniciar sesión'} ${icon('arrow')}</button>
+      </form>
+      <div class="auth-links"><button class="btn ghost" data-action="auth-switch">${register?'Ya tengo una cuenta':'Crear una cuenta'}</button>
+      <button class="btn ghost" data-action="guest">Continuar en local</button></div>
+      <p class="muted auth-foot">El modo local guarda los datos en este navegador.</p>
+    </section></div>`;
 }
 function render() {
   document.documentElement.dataset.theme=space.theme;
+  const showAuth=authReady&&status.cloud&&!status.user&&!guestMode;
+  document.body.classList.toggle('auth-active',showAuth);
+  if (!authReady) {$('#main').innerHTML='<p class="muted">Cargando Focus AI…</p>';return;}
+  if (showAuth) {$('#main').innerHTML=loginPage();return;}
+  $('#top-login').hidden=!(status.cloud&&!status.user&&guestMode);
   document.querySelectorAll('.nav-item').forEach(b=>{b.classList.toggle('active',b.dataset.page===page);b.setAttribute('aria-current',b.dataset.page===page?'page':'false');});
   $('.avatar').textContent=status.user?status.user.email[0].toUpperCase():'F';
   $('#main').innerHTML=({today:todayPage,plan:planPage,focus:focusPage,insights:insightsPage}[page]||todayPage)();
@@ -317,25 +460,39 @@ function selectField(label,name,options,value) {
   return `<div class="field"><label for="f-${name}">${label}</label><select id="f-${name}" name="${name}">${options.map(([k,l])=>`<option value="${esc(k)}" ${String(k)===String(value)?'selected':''}>${esc(l)}</option>`).join('')}</select></div>`;
 }
 function projectField(id) { return selectField('Proyecto','projectId',[['','Sin proyecto'],...space.projects.map(p=>[p.id,p.title])],id||''); }
-function editor(kind,id='') {
+function editor(kind,id='',defaults={}) {
   if (!Object.hasOwn(kinds,kind)) return;
-  const item=space[kind].find(x=>x.id===id)||{};
+  const item={...defaults,...(space[kind].find(x=>x.id===id)||{})};
   let fields=field('Nombre','title',item.title||'','text','required maxlength="160"');
   if (kind==='tasks') fields+=`
-    <div class="fields-two">${field('Fecha límite','dueDate',item.dueDate||today(),'date')}${selectField('Prioridad','priority',[['high','Alta'],['medium','Media'],['low','Baja'],['none','Sin prioridad']],item.priority||'medium')}</div>
+    <div class="fields-two">${field('Fecha límite','dueDate',item.dueDate??today(),'date')}${selectField('Prioridad','priority',[['high','Alta'],['medium','Media'],['low','Baja'],['none','Sin prioridad']],item.priority||'medium')}</div>
     ${projectField(item.projectId)}${field('Duración estimada (min)','estimatedMin',item.estimatedMin||'','number','min="1" max="1440"')}
+    ${selectField('Estado','status',FocusWorkspace.states.map(s=>[s,FocusWorkspace.labels[s]]),FocusWorkspace.taskState(item))}
+    ${selectField('Meta vinculada','goalId',[['','Sin meta'],...space.goals.map(g=>[g.id,g.title])],item.goalId||'')}
+    ${field('Etiquetas separadas por comas','tags',(item.tags||[]).join(', '),'text','maxlength="240"')}
     ${selectField('Repetición','repeat',[['none','Sin repetición'],['daily','Cada día'],['weekdays','Días laborables'],['weekly','Cada semana']],item.repeat||'none')}`;
   if (kind==='events') fields+=`
     <div class="fields-two">${field('Fecha','date',item.date||(page==='today'?today():selected),'date','required')}${field('Hora','time',item.time||'09:00','time','required')}</div>
     ${field('Duración (min)','duration',item.duration||30,'number','required min="1" max="1440"')}${projectField(item.projectId)}
-    ${selectField('Tarea vinculada','taskId',[['','Sin tarea'],...space.tasks.map(t=>[t.id,t.title])],item.taskId||'')}`;
-  if (kind==='goals') fields+=field('Fecha objetivo','targetDate',item.targetDate||'','date')+field('Progreso (%)','progress',item.progress||0,'number','required min="0" max="100"');
+    ${selectField('Tarea vinculada','taskId',[['','Sin tarea'],...space.tasks.map(t=>[t.id,t.title])],item.taskId||'')}
+    ${!id?`<div class="fields-two">${selectField('Repetir','repeatMode',[['none','Una vez'],['daily','Cada día'],['weekdays','Laborables'],['weekly','Cada semana']],'none')}
+      ${field('Número de bloques','repeatCount',1,'number','required min="1" max="52"')}</div>`:
+      item.seriesId?'<p class="muted">Los cambios se aplican a este bloque de la serie.</p>':''}`;
+  if (kind==='projects') fields+=selectField('Estado','status',[['active','Activo'],['paused','En pausa'],['completed','Finalizado']],item.status||'active')+
+    `<div class="field"><label for="project-description">Descripción</label><textarea id="project-description" name="description" maxlength="2000">${esc(item.description||'')}</textarea></div>`;
+  if (kind==='habits') fields+=selectField('Frecuencia','frequency',[['daily','Diaria'],['weekdays','Días laborables'],['weekends','Fin de semana']],FocusWorkspace.habitDays(item));
+  if (kind==='goals') fields+=field('Fecha objetivo','targetDate',item.targetDate||'','date')+field('Progreso manual (%)','progress',item.progress||0,'number','required min="0" max="100"')+
+    `<div class="field"><span>Hitos</span>${(item.milestones||[]).map(m=>`<div class="milestone-edit list-line" data-id="${esc(m.id)}"><label class="grow"><input type="checkbox" style="width:auto" ${m.completed?'checked':''}> <span>${esc(m.title)}</span></label><button type="button" class="btn small ghost" data-action="remove-milestone">Quitar</button></div>`).join('')}
+      <label for="new-milestones">Añadir hitos, uno por línea</label><textarea id="new-milestones" name="newMilestones" maxlength="2000"></textarea>
+      <p class="muted">Con hitos, el progreso se calcula a partir de los completados.</p></div>`;
   if (kind==='tasks') fields+=`<div class="field"><label for="f-description">Notas</label><textarea id="f-description" name="description" maxlength="2000">${esc(item.description||'')}</textarea></div>
     <div class="field"><span>Pasos de la tarea</span>
     ${(Array.isArray(item.subtasks)?item.subtasks:[]).map(s=>`<div class="sub-row list-line" data-id="${esc(s.id)}"><label class="grow"><input type="checkbox" class="sub-done" style="width:auto" ${s.completed?'checked':''}> <span>${esc(s.title)}</span></label><button type="button" class="btn small ghost" data-action="remove-subtask">Quitar</button></div>`).join('')}
     <label for="f-newsteps">Añadir pasos, uno por línea</label><textarea id="f-newsteps" name="newsteps" maxlength="2000"></textarea></div>`;
   openDialog((id?'Editar ':'Crear ')+kinds[kind],`<form id="editor-form" data-kind="${kind}" data-id="${esc(id)}">${fields}
     <div class="dialog-actions">${id&&kind==='tasks'?`<button type="button" class="btn" data-action="focus-task" data-id="${esc(id)}">${icon('play')} Enfocar</button>`:''}
+    ${id&&kind==='events'?`<button type="button" class="btn" data-action="focus-block" data-id="${esc(id)}">${icon('play')} Enfocar bloque</button>`:''}
+    ${id&&kind==='events'&&item.seriesId?`<button type="button" class="btn danger" data-action="delete-series" data-id="${esc(id)}">Eliminar serie</button>`:''}
     ${id?`<button type="button" class="btn danger" data-action="delete" data-kind="${kind}" data-id="${esc(id)}">Eliminar</button>`:''}
     <button type="button" class="btn" data-action="close">Cancelar</button><button class="btn primary" type="submit">Guardar</button></div></form>`);
 }
@@ -346,38 +503,63 @@ function commitEditor(form) {
   if (kind==='events') {
     const start=FocusPlanner.toMinutes(values.time), end=start+values.duration;
     if (end>1440) {dialogError('El bloque debe terminar antes de medianoche.');return;}
-    const overlap=space.events.some(e=>e.id!==id&&e.date===values.date&&FocusPlanner.toMinutes(e.time)<end&&FocusPlanner.toMinutes(e.time)+(Number(e.duration)||30)>start);
+    const dates=id?[values.date]:FocusWorkspace.repeatedDates(values.date,values.repeatMode,values.repeatCount);
+    const overlap=space.events.some(e=>e.id!==id&&dates.includes(e.date)&&FocusPlanner.toMinutes(e.time)<end&&FocusPlanner.toMinutes(e.time)+(Number(e.duration)||30)>start);
     if (overlap&&!confirm('Este bloque se superpone con otro. ¿Quieres guardarlo igualmente?')) return;
+    delete values.repeatMode;delete values.repeatCount;
+    if(!id&&dates.length>1){
+      const seriesId=uid();space.events.push(...dates.map(date=>({...values,id:uid(),date,seriesId})));
+      save();closeDialog();render();toast('Serie de bloques creada.');return;
+    }
   }
   const index=space[kind].findIndex(x=>x.id===id);
   if (kind==='tasks') {
+    values.tags=String(values.tags||'').split(',').map(s=>s.trim()).filter(Boolean).slice(0,12).map(s=>s.slice(0,40));
     values.subtasks=[...form.querySelectorAll('.sub-row')].map(row=>({id:row.dataset.id,title:row.querySelector('span').textContent,completed:row.querySelector('input').checked}));
     values.subtasks.push(...String(values.newsteps||'').split('\n').map(s=>s.trim()).filter(Boolean).map(title=>({id:uid(),title,completed:false})));
     delete values.newsteps;
   }
-  if (index>=0) space[kind][index]={...space[kind][index],...values};
-  else space[kind].push({id:uid(),...(kind==='tasks'?{completed:false}:{}),...values});
+  if(kind==='goals'){
+    values.milestones=[...form.querySelectorAll('.milestone-edit')].map(row=>({id:row.dataset.id,title:row.querySelector('span').textContent,completed:row.querySelector('input').checked}));
+    values.milestones.push(...String(values.newMilestones||'').split('\n').map(s=>s.trim()).filter(Boolean).map(title=>({id:uid(),title,completed:false})));
+    delete values.newMilestones;
+  }
+  let item;
+  if (index>=0) {item=space[kind][index];Object.assign(item,values);}
+  else {item={id:uid(),...values};space[kind].push(item);}
+  if(kind==='tasks') applyTaskState(item,values.status||'todo');
   save();closeDialog();render();toast('Cambios guardados.');
 }
-function toggleTask(id) {
-  const t=space.tasks.find(x=>x.id===id);if (!t) return;
-  t.completed=!t.completed;
+function applyTaskState(t,state) {
+  if(!FocusWorkspace.setState(t,state)) return;
+  t.completedAt=t.completed?today():'';
+  const id=t.id;
   if (t.completed&&t.dueDate&&['daily','weekdays','weekly'].includes(t.repeat)&&!space.tasks.some(x=>x.parentId===id)) {
     let next=shift(t.dueDate,t.repeat==='weekly'?7:1);
     if(t.repeat==='weekdays') while([0,6].includes(dayDate(next).getDay())) next=shift(next,1);
     space.tasks.push({...t,id:uid(),parentId:id,dueDate:next,completed:false,
-      subtasks:(t.subtasks||[]).map(s=>({...s,id:uid(),completed:false}))});
+      status:'todo',subtasks:(t.subtasks||[]).map(s=>({...s,id:uid(),completed:false}))});
   }
+}
+function toggleTask(id) {
+  const t=space.tasks.find(x=>x.id===id);if (!t) return;
+  applyTaskState(t,t.completed?'todo':'done');
   save();render();toast(t.completed?'Tarea completada.':'Tarea pendiente.');
 }
 function removeItem(kind,id) {
   if (!Object.hasOwn(kinds,kind)) return;
+  const removed=space[kind].find(x=>x.id===id);
   space[kind]=space[kind].filter(x=>x.id!==id);
   if (kind==='projects') {
     for (const x of [...space.tasks,...space.events]) if (x.projectId===id) x.projectId='';
   }
   if (kind==='habits') space.habitLogs=space.habitLogs.filter(l=>l.habitId!==id);
-  if (kind==='tasks'&&timer.taskId===id) { timer.taskId='';persistTimer(); }
+  if (kind==='goals') for(const t of space.tasks) if(t.goalId===id)t.goalId='';
+  if (kind==='tasks') {
+    if(timer.taskId===id) {timer.taskId='';persistTimer();}
+    for(const e of space.events) if(e.taskId===id)e.taskId='';
+    for(const l of space.logs) if(l.taskId===id){l.projectId=removed?.projectId||l.projectId||'';l.taskId='';}
+  }
   save();closeDialog();render();toast('Elemento eliminado.');
 }
 function confirmAction(title,text,action,attrs='') {
@@ -388,23 +570,70 @@ function manualLog() {
   openDialog('Registrar tiempo',`<form id="manual-form">${field('Fecha','date',today(),'date','required')}
     ${field('Minutos','durationMin',25,'number','required min="1" max="1440"')}
     ${selectField('Tarea','taskId',[['','Sin tarea'],...space.tasks.map(t=>[t.id,t.title])],'')}
+    ${field('Nota','note','','text','maxlength="500"')}
     <div class="dialog-actions"><button class="btn primary" type="submit">Guardar registro</button></div></form>`);
+}
+function customTimer() {
+  openDialog('Duración de enfoque',`<form id="custom-timer-form">${field('Minutos','duration',timer.mode==='custom'?timer.duration:35,'number','required min="1" max="180"')}
+    <div class="dialog-actions"><button class="btn primary" type="submit">Aplicar duración</button></div></form>`);
+}
+function logHistory() {
+  openDialog('Historial de enfoque',`<div class="fields-two">${field('Desde','logFrom',shift(today(),-30),'date','required')}${field('Hasta','logTo',today(),'date','required')}</div>
+    <div id="log-results"></div>`);
+  drawLogHistory();
+}
+function drawLogHistory() {
+  const from=$('#f-logFrom')?.value,to=$('#f-logTo')?.value,target=$('#log-results');if(!target)return;
+  const logs=space.logs.filter(l=>(!from||l.date>=from)&&(!to||l.date<=to)).sort((a,b)=>b.date.localeCompare(a.date));
+  target.innerHTML=`<p class="notice">${logs.length} sesiones · ${minutes(sumLogs(logs))}</p>`+(logs.map(l=>`<div class="list-line"><div class="grow"><div class="item-title">${minutes(l.durationMin)} · ${esc(l.date)}</div>
+    <div class="item-meta">${esc(space.tasks.find(t=>t.id===l.taskId)?.title||l.note||'Enfoque general')}</div></div>
+    <button class="btn small ghost" data-action="log-edit" data-id="${esc(l.id)}">Editar</button></div>`).join('')||'<div class="empty">Sin registros en este período.</div>');
+}
+function logEditor(id) {
+  const l=space.logs.find(x=>x.id===id);if(!l)return;
+  openDialog('Editar registro',`<form id="log-form" data-id="${esc(id)}">${field('Fecha','date',l.date,'date','required')}
+    ${field('Minutos','durationMin',l.durationMin,'number','required min="1" max="1440"')}
+    ${selectField('Tarea','taskId',[['','Sin tarea'],...space.tasks.map(t=>[t.id,t.title])],l.taskId||'')}
+    ${field('Nota','note',l.note||'','text','maxlength="500"')}
+    <div class="dialog-actions"><button type="button" class="btn danger" data-action="delete-log" data-id="${esc(id)}">Eliminar</button>
+      <button type="submit" class="btn primary">Guardar</button></div></form>`);
+}
+function dailyReview() {
+  const d=today(),r=space.reviews.find(x=>x.date===d)||{},logs=space.logs.filter(l=>l.date===d);
+  const done=space.tasks.filter(t=>t.completed&&t.dueDate===d).length;
+  openDialog('Cierre del día',`<div class="notice">${minutes(sumLogs(logs))} de enfoque · ${done} tareas del día completadas</div>
+    <form id="review-form">
+    ${selectField('Energía del día','energy',[['0','Sin registrar'],['1','1 · Muy baja'],['2','2 · Baja'],['3','3 · Media'],['4','4 · Alta'],['5','5 · Muy alta']],r.energy||0)}
+    ${[['win','¿Qué avanzó hoy?'],['friction','¿Qué te frenó?'],['next','¿Cuál es la prioridad de mañana?']].map(([k,l])=>`<div class="field"><label for="review-${k}">${l}</label>
+      <textarea id="review-${k}" name="${k}" maxlength="2000">${esc(r[k]||'')}</textarea></div>`).join('')}
+    <div class="dialog-actions"><button class="btn primary" type="submit">Guardar revisión</button></div></form>`);
+}
+function preferencesDialog() {
+  const p=space.preferences;
+  openDialog('Preferencias de planificación',`<form id="preferences-form">
+    ${field('Meta diaria de enfoque (min)','dailyFocusMin',p.dailyFocusMin,'number','required min="5" max="1440"')}
+    <div class="fields-two">${field('Inicio habitual','workStart',p.workStart,'time','required')}${field('Fin habitual','workEnd',p.workEnd,'time','required')}</div>
+    <div class="dialog-actions"><button class="btn primary" type="submit">Guardar</button></div></form>`);
 }
 function smartPlan() {
   openDialog('Planificar bloques',`<p class="muted">Focus propone bloques para tus tareas pendientes en los espacios libres de la agenda.</p>
     <form id="smart-form">${field('Día','date',today(),'date',`required min="${today()}"`)}
-    <div class="fields-two">${field('Desde','start','09:00','time','required')}${field('Hasta','end','18:00','time','required')}</div>
+    <div class="fields-two">${field('Desde','start',space.preferences.workStart,'time','required')}${field('Hasta','end',space.preferences.workEnd,'time','required')}</div>
+    <div class="fields-two">${selectField('Bloques largos','split',[['yes','Dividir en sesiones'],['no','Mantener completos']],'yes')}
+      ${field('Pausa entre bloques (min)','buffer',5,'number','required min="0" max="30"')}</div>
+    ${field('Máximo por sesión (min)','maxBlock',50,'number','required min="15" max="180"')}
     <div class="dialog-actions"><button class="btn primary" type="submit">${icon('spark')} Generar propuesta</button></div></form>`);
 }
 let proposedBlocks=[];
 function showProposal(form) {
   const v=Object.fromEntries(new FormData(form));
-  const result=FocusPlanner.propose({tasks:space.tasks,events:space.events,date:v.date,start:v.start,end:v.end});
+  const result=FocusPlanner.propose({tasks:space.tasks,events:space.events,date:v.date,start:v.start,end:v.end,
+    split:v.split==='yes',buffer:Number(v.buffer),maxBlock:Number(v.maxBlock)});
   proposedBlocks=result.blocks;
   openDialog('Propuesta de bloques',`<p class="muted">${esc(fmtDate(v.date,{weekday:'long',day:'numeric',month:'long'}))} · Selecciona los bloques que deseas añadir.</p>
     ${result.blocks.length?result.blocks.map((b,i)=>`<label class="list-line"><input type="checkbox" name="block" value="${i}" checked style="width:auto">
-      <div class="grow"><div class="item-title">${esc(b.title)}</div><div class="item-meta">${b.time} · ${b.duration} min</div></div></label>`).join(''):'<div class="empty">No hay tareas que encajen en el horario disponible.</div>'}
-    ${result.remaining?`<p class="notice">${result.remaining} tarea(s) quedaron sin espacio.</p>`:''}
+      <div class="grow"><div class="item-title">${esc(b.title)}${b.part?' · sesión '+b.part:''}</div><div class="item-meta">${b.time} · ${b.duration} min</div></div></label>`).join(''):'<div class="empty">No hay tareas que encajen en el horario disponible.</div>'}
+    ${result.remaining?`<p class="notice">${result.remaining} tarea(s) tienen ${minutes(result.unscheduledMinutes)} sin espacio.</p>`:''}
     <div class="dialog-actions"><button class="btn" data-action="close">Cancelar</button><button class="btn primary" data-action="apply-plan" ${result.blocks.length?'':'disabled'}>Añadir seleccionados</button></div>`);
 }
 function searchDialog() {
@@ -419,13 +648,29 @@ function download(name,value) {
   const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));
   const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+function exportReport() {
+  const start=shift(today(),1-insightPeriod);
+  const safe=v=>{
+    let s=String(v??'');if(/^[\s]*[=+\-@]/.test(s))s="'"+s;
+    return '"'+s.replace(/"/g,'""')+'"';
+  };
+  const rows=[['Fecha','Minutos','Tarea','Proyecto','Nota'],...space.logs.filter(l=>l.date>=start&&l.date<=today()).map(l=>{
+    const t=space.tasks.find(t=>t.id===l.taskId),p=space.projects.find(p=>p.id===(l.projectId||t?.projectId));
+    return [l.date,l.durationMin,t?.title||'',p?.title||'',l.note||''];
+  })];
+  const url=URL.createObjectURL(new Blob(['\uFEFF'+rows.map(row=>row.map(safe).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download='focus-ai-informe-'+today()+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 function settings() {
   openDialog('Ajustes del espacio',`<div class="notice">${status.user?'Sesión conectada: '+esc(status.user.email):'Datos guardados en este navegador.'}
     ${status.cloud?' Sincronización disponible.':' Para sincronizar dispositivos, configura PostgreSQL en el servidor.'}</div>
+    ${syncConflict?`<div class="notice error">Hay cambios sin sincronizar. Exporta una copia antes de recargar.
+      ${syncReason==='network'?'<button class="btn small" data-action="retry-sync">Reintentar</button>':''}</div>`:''}
     ${status.cloud?`<div class="button-row"><button class="btn" data-action="${status.user?'logout':'auth'}">${status.user?'Cerrar sesión':'Iniciar sesión o crear cuenta'}</button>
       ${status.user?'<button class="btn" data-action="reload-cloud">Recargar espacio</button>':''}</div>`:''}
     <div class="field" style="margin-top:18px"><label for="theme-select">Tema visual</label>
       <select id="theme-select"><option value="dark" ${space.theme==='dark'?'selected':''}>Oscuro</option><option value="light" ${space.theme==='light'?'selected':''}>Claro</option></select></div>
+    <button class="btn" data-action="preferences">Preferencias de planificación</button>
     <div class="field"><label><input id="reminder-toggle" type="checkbox" style="width:auto" ${space.reminders?'checked':''}> Avisar al comenzar un bloque</label>
       <p class="muted">Los avisos funcionan mientras la aplicación está abierta.</p>
       ${'Notification' in window&&Notification.permission==='default'?'<button class="btn small" data-action="enable-notifications">Permitir notificaciones del navegador</button>':''}</div>
@@ -444,18 +689,18 @@ function authDialog() {
 }
 async function loadCloud() {
   const r=await api('space');
-  revision=r.revision;syncConflict=false;
+  revision=r.revision;syncConflict=false;syncReason='';
   return r.document?normalize(r.document):null;
 }
 async function authenticate(form) {
   const v=Object.fromEntries(new FormData(form));
   const localCopy=JSON.parse(JSON.stringify(space));
   const result=await api(v.mode,'POST',{email:v.email,password:v.password});
-  status.user=result.user;
+  status.user=result.user;guestMode=false;try {sessionStorage.removeItem('focus-time-guest');} catch {}
   let cloud;
   try {cloud=await loadCloud();status.ai=(await api('status')).ai;}
   catch(e) {await api('logout','POST',{}).catch(()=>{});status.user=null;throw e;}
-  loadTimer();
+  chat=[];loadTimer();
   if (cloud) {space=cloud;closeDialog();render();toast('Espacio sincronizado.');}
   else {
     space=emptySpace();
@@ -470,12 +715,13 @@ async function logout() {
   await saveQueue;
   if (syncConflict && !confirm('Hay cambios sin sincronizar. ¿Cerrar sesión sin guardarlos en la nube?')) return;
   await api('logout','POST',{});
-  status.user=null;status.ai=false;revision=0;syncConflict=false;pendingCopy=null;
+  status.user=null;status.ai=false;revision=0;syncConflict=false;syncReason='';pendingCopy=null;chat=[];guestMode=false;authMode='login';
+  try {sessionStorage.removeItem('focus-time-guest');} catch {}
   try {space=readLocal(storeKey)?normalize(readLocal(storeKey)):sample();} catch {space=sample();}
   loadTimer();closeDialog();render();toast('Sesión cerrada.');
 }
 function importLegacy(raw) {
-  if (raw?.version===1 && Array.isArray(raw.tasks)) return normalize(raw);
+  if ([1,2].includes(raw?.version) && Array.isArray(raw.tasks)) return normalize(raw);
   const d=raw?.data;
   if (!d || !Array.isArray(d.tasks)) throw new Error('Formato de exportación no reconocido.');
   const s=emptySpace();
@@ -513,6 +759,11 @@ let pendingImport=null;
 function assistantDialog() {
   openDialog('Asistente de enfoque',`<p class="muted">Consulta tus prioridades y organiza el día a partir de tus tareas y bloques.</p>
     <div id="chat-log" class="chat-log"></div>
+    <div class="button-row assistant-shortcuts"><button class="btn small" data-action="assistant-tip" data-value="¿Qué debo priorizar?">Prioridades</button>
+    <button class="btn small" data-action="assistant-tip" data-value="¿Cómo va mi tiempo de enfoque?">Tiempo</button>
+    <button class="btn small" data-action="assistant-tip" data-value="¿Cómo van mis hábitos?">Hábitos</button>
+    <button class="btn small" data-action="assistant-plan">Planificar bloques</button>
+    <button class="btn small" data-action="assistant-next">Preparar enfoque</button></div>
     <form id="assistant-form"><div class="field"><label for="assistant-input">Tu consulta</label><input id="assistant-input" name="message" required maxlength="1500" placeholder="¿Cómo organizo mi día?"></div>
     ${status.ai?`<label class="muted"><input id="connected" type="checkbox" style="width:auto"> Usar IA conectada y enviar títulos de tareas y bloques a Groq</label>`:'<div class="notice">Modo local · sugerencias calculadas con tus datos. Puedes conectar un modelo desde el servidor.</div>'}
     <div class="dialog-actions"><button class="btn primary" type="submit">Consultar</button></div></form>`);
@@ -528,6 +779,14 @@ function localAdvice(message) {
   const rank={high:0,medium:1,low:2,none:3};
   due.sort((a,b)=>(rank[a.priority]??3)-(rank[b.priority]??3)||a.dueDate.localeCompare(b.dueDate));
   const blocks=space.events.filter(e=>e.date===today()).sort((a,b)=>String(a.time).localeCompare(String(b.time)));
+  if(/hábito|habito|racha/i.test(message)){
+    if(!space.habits.length)return 'Todavía no tienes hábitos registrados. Puedes añadirlos en Planificación.';
+    return space.habits.map(h=>h.title+': '+FocusWorkspace.habitStreak(h,space.habitLogs,today())+' días previstos de racha'+
+      (FocusWorkspace.habitDue(h,today())&&!space.habitLogs.some(l=>l.habitId===h.id&&l.date===today())?' · pendiente hoy':'')).join('\n');
+  }
+  if(/meta|objetivo/i.test(message)){
+    return space.goals.length?space.goals.map(g=>g.title+' · '+FocusWorkspace.goalProgress(g)+'%').join('\n'):'No tienes metas registradas todavía.';
+  }
   if (/tiempo|sesion|sesión|enfoque|cuánto|cuanto/i.test(message)) {
     const total=sumLogs(space.logs.filter(l=>l.date===today()));
     return `Hoy registraste ${minutes(total)} de enfoque. ${due[0]?'Tu siguiente prioridad es «'+due[0].title+'».':'Puedes crear una tarea y vincularla a una sesión.'}`;
@@ -565,13 +824,47 @@ document.addEventListener('click',async event=>{
         toggleTask(id);break;
       }
       case 'remove-subtask': el.closest('.sub-row')?.remove();break;
+      case 'remove-milestone': el.closest('.milestone-edit')?.remove();break;
+      case 'task-view': taskView=value;render();break;
+      case 'calendar-view': calendarView=value;render();break;
+      case 'calendar-slot': editor('events','',{date:el.dataset.date,time:el.dataset.time});break;
+      case 'project-open': projectDetail=id;render();break;
+      case 'project-back': projectDetail='';render();break;
+      case 'project-task': editor('tasks','',{projectId:id});break;
+      case 'habit-week-prev': habitDate=shift(habitDate,-7);render();break;
+      case 'habit-week-next': habitDate=shift(habitDate,7);render();break;
+      case 'habit-today': habitDate=today();render();break;
+      case 'daily-review': dailyReview();break;
+      case 'insight-period': insightPeriod=Number(value);render();break;
+      case 'export-report': exportReport();break;
+      case 'assistant-tip': {
+        chat.push({role:'user',text:value},{role:'assistant',text:localAdvice(value)});drawChat();break;
+      }
+      case 'assistant-plan': closeDialog();smartPlan();break;
+      case 'assistant-next': {
+        const next=FocusWorkspace.sortTasks(space.tasks.filter(t=>!t.completed&&!t.archived&&t.status!=='blocked'&&(!t.dueDate||t.dueDate<=today())))[0];
+        if(!next){dialogError('No hay tareas disponibles para enfocar hoy.');break;}
+        if(timer.startedAt||timer.elapsed){dialogError('Finaliza la sesión actual antes de cambiar de tarea.');break;}
+        if(isBreak()){timer.mode='focus';timer.duration=25;}timer.taskId=next.id;persistTimer();closeDialog();navigate('focus');break;
+      }
+      case 'preferences': preferencesDialog();break;
+      case 'log-edit': logEditor(id);break;
+      case 'log-history': logHistory();break;
+      case 'custom-timer': customTimer();break;
+      case 'delete-log': confirmAction('Eliminar registro','Se eliminará este registro de tiempo.','confirm-delete-log',`data-id="${esc(id)}"`);break;
+      case 'delete-series': {
+        const e=space.events.find(x=>x.id===id);
+        if(e?.seriesId)confirmAction('Eliminar serie','Se eliminarán todos los bloques de esta serie.','confirm-delete-series',`data-id="${esc(e.seriesId)}"`);break;
+      }
+      case 'confirm-delete-series': space.events=space.events.filter(e=>e.seriesId!==id);save();closeDialog();render();toast('Serie eliminada.');break;
+      case 'confirm-delete-log': space.logs=space.logs.filter(l=>l.id!==id);save();closeDialog();render();toast('Registro eliminado.');break;
       case 'habit-toggle': {
-        const found=space.habitLogs.find(l=>l.habitId===id&&l.date===today());
+        const date=el.dataset.date||today(),found=space.habitLogs.find(l=>l.habitId===id&&l.date===date);
         if(found) space.habitLogs=space.habitLogs.filter(l=>l.id!==found.id);
-        else space.habitLogs.push({id:uid(),habitId:id,date:today()});
+        else space.habitLogs.push({id:uid(),habitId:id,date});
         save();render();break;
       }
-      case 'tab': if(value==='events'){selected=today();week=monday(selected);}navigate('plan',value);break;
+      case 'tab': if(value==='events'){selected=today();week=monday(selected);}if(value==='projects')projectDetail='';navigate('plan',value);break;
       case 'filter': filter=value;render();break;
       case 'select-day': selected=value;render();break;
       case 'week-prev': week=shift(week,-7);selected=week;render();break;
@@ -579,9 +872,15 @@ document.addEventListener('click',async event=>{
       case 'week-today': selected=today();week=monday(selected);render();break;
       case 'timer-toggle': toggleTimer();break;
       case 'focus-task':
-        if(timer.startedAt||timer.elapsed){toast('Finaliza la sesión actual antes de cambiar de tarea.');break;}
+        if(timer.startedAt||timer.elapsed){if(dialog.open)dialogError('Finaliza la sesión actual antes de cambiar de tarea.');else toast('Finaliza la sesión actual antes de cambiar de tarea.');break;}
         if(isBreak()){timer.mode='focus';timer.duration=25;}
-        timer.taskId=id;persistTimer();closeDialog();navigate('focus');break;
+        timer.taskId=id;timer.sessionLabel='';timer.projectId='';persistTimer();closeDialog();navigate('focus');break;
+      case 'focus-block': {
+        const b=space.events.find(e=>e.id===id);if(!b)break;
+        if(timer.startedAt||timer.elapsed){dialogError('Finaliza la sesión actual antes de cambiar de bloque.');break;}
+        timer={mode:'custom',duration:Math.min(1440,Math.max(1,Number(b.duration)||25)),elapsed:0,startedAt:null,taskId:b.taskId||'',sessionLabel:b.title,projectId:b.projectId||''};
+        persistTimer();closeDialog();navigate('focus');break;
+      }
       case 'smart-plan': smartPlan();break;
       case 'apply-plan': {
         const choices=[...dialogBody.querySelectorAll('input[name=block]:checked')].map(e=>proposedBlocks[Number(e.value)]).filter(Boolean);
@@ -601,10 +900,15 @@ document.addEventListener('click',async event=>{
       case 'enable-notifications':
         if('Notification' in window){const permission=await Notification.requestPermission();toast(permission==='granted'?'Notificaciones habilitadas.':'El navegador no concedió permiso.');settings();}break;
       case 'auth': authDialog();break;
+      case 'auth-switch': authMode=authMode==='login'?'register':'login';render();break;
+      case 'guest':
+        guestMode=true;try {sessionStorage.setItem('focus-time-guest','1');} catch {} render();break;
       case 'logout': await logout();break;
       case 'reload-cloud':
         if(!confirm('¿Recargar la versión del servidor? Los cambios sin sincronizar se perderán.')) break;
         await saveQueue; {const c=await loadCloud();space=c||emptySpace();closeDialog();render();toast('Espacio recargado.');}break;
+      case 'retry-sync':
+        await saveQueue;if(syncReason==='network'){syncConflict=false;syncReason='';save();closeDialog();render();}break;
       case 'cloud-empty':
       case 'cloud-copy':
         space=a==='cloud-copy'&&pendingCopy?pendingCopy:emptySpace();pendingCopy=null;save();closeDialog();render();break;
@@ -624,29 +928,88 @@ document.addEventListener('submit',async event=>{
   const form=event.target;event.preventDefault();
   try {
     if(form.id==='editor-form') commitEditor(form);
+    if(form.id==='capture-form') {
+      const title=String(new FormData(form).get('title')||'').trim();if(!title)return;
+      space.tasks.push({id:uid(),title,priority:'none',dueDate:'',status:'todo',completed:false,tags:[]});
+      save();render();toast('Tarea guardada en Sin fecha.');
+    }
+    if(form.id==='review-form') {
+      const v=Object.fromEntries(new FormData(form)),date=today();
+      space.reviews=space.reviews.filter(r=>r.date!==date);space.reviews.push({date,...v});
+      save();closeDialog();render();toast('Revisión guardada.');
+    }
+    if(form.id==='preferences-form') {
+      const v=Object.fromEntries(new FormData(form));
+      if(FocusPlanner.toMinutes(v.workStart)>=FocusPlanner.toMinutes(v.workEnd)){dialogError('El fin debe ser posterior al inicio.');return;}
+      space.preferences={dailyFocusMin:Number(v.dailyFocusMin),workStart:v.workStart,workEnd:v.workEnd};
+      save();closeDialog();render();toast('Preferencias guardadas.');
+    }
+    if(form.id==='log-form') {
+      const l=space.logs.find(x=>x.id===form.dataset.id);if(!l)return;
+      const v=Object.fromEntries(new FormData(form));Object.assign(l,v,{durationMin:Number(v.durationMin),projectId:space.tasks.find(t=>t.id===v.taskId)?.projectId||''});
+      save();closeDialog();render();toast('Registro actualizado.');
+    }
     if(form.id==='smart-form') showProposal(form);
     if(form.id==='manual-form') {
       const v=Object.fromEntries(new FormData(form));
-      space.logs.push({id:uid(),date:v.date,durationMin:Number(v.durationMin),taskId:v.taskId,mode:'manual'});
+      space.logs.push({id:uid(),date:v.date,durationMin:Number(v.durationMin),taskId:v.taskId,projectId:space.tasks.find(t=>t.id===v.taskId)?.projectId||'',note:v.note||'',mode:'manual'});
       save();closeDialog();render();toast('Tiempo registrado.');
+    }
+    if(form.id==='custom-timer-form') {
+      timer.mode='custom';timer.duration=Number(new FormData(form).get('duration'));persistTimer();closeDialog();render();
     }
     if(form.id==='auth-form') {
       const b=form.querySelector('button[type=submit]');b.disabled=true;
       try {await authenticate(form);} finally {b.disabled=false;}
     }
     if(form.id==='assistant-form') await askAssistant(form);
-  } catch(e) {if(dialog.open) dialogError(e.message||'No se pudo guardar.');else toast(e.message||'No se pudo guardar.');}
+  } catch(e) {
+    if(dialog.open) dialogError(e.message||'No se pudo guardar.');
+    else if(form.id==='auth-form'&&$('#auth-error')) {const error=$('#auth-error');error.textContent=e.message||'No se pudo iniciar sesión.';error.hidden=false;}
+    else toast(e.message||'No se pudo guardar.');
+  }
 });
 document.addEventListener('input',event=>{
   if(event.target.id==='search-input') searchResults(event.target.value);
+  if(event.target.id==='task-query') {taskQuery=event.target.value;$('#task-results').innerHTML=taskResults();}
 });
 document.addEventListener('change',event=>{
+  if(['f-logFrom','f-logTo'].includes(event.target.id)) drawLogHistory();
   if(event.target.id==='theme-select') {space.theme=event.target.value==='light'?'light':'dark';save();render();}
   if(event.target.id==='reminder-toggle') {space.reminders=event.target.checked;save();}
-  if(event.target.id==='timer-task') {timer.taskId=event.target.value;persistTimer();}
+  if(event.target.id==='timer-task') {timer.taskId=event.target.value;timer.sessionLabel='';timer.projectId='';persistTimer();}
   if(event.target.id==='connected') useConnected=event.target.checked;
+  if(event.target.id==='task-project') {taskProject=event.target.value;$('#task-results').innerHTML=taskResults();}
+  if(event.target.id==='task-order') {taskOrder=event.target.value;$('#task-results').innerHTML=taskResults();}
+  if(event.target.dataset.actionSelect==='task-state') {
+    const t=space.tasks.find(x=>x.id===event.target.dataset.id);
+    if(t){applyTaskState(t,event.target.value);save();render();}
+  }
+  if(event.target.dataset.milestone) {
+    const g=space.goals.find(x=>x.id===event.target.dataset.goal),m=g?.milestones?.find(x=>x.id===event.target.dataset.milestone);
+    if(m){m.completed=event.target.checked;save();render();}
+  }
 });
+let draggedTask='';
+document.addEventListener('dragstart',event=>{
+  const card=event.target.closest('[data-task-id]');if(!card)return;
+  draggedTask=card.dataset.taskId;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',draggedTask);
+});
+document.addEventListener('dragover',event=>{if(draggedTask&&event.target.closest('.board-column')){event.preventDefault();event.dataTransfer.dropEffect='move';}});
+document.addEventListener('drop',event=>{
+  const col=event.target.closest('.board-column');if(!col||!draggedTask)return;
+  event.preventDefault();const t=space.tasks.find(x=>x.id===draggedTask);
+  if(t){applyTaskState(t,col.dataset.state);save();render();}draggedTask='';
+});
+document.addEventListener('dragend',()=>{draggedTask='';});
 document.addEventListener('keydown',event=>{
+  if(event.target.matches('.calendar-slot')&&['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key)){
+    event.preventDefault();const d=event.target.dataset;
+    const day=shift(d.date,event.key==='ArrowLeft'?-1:event.key==='ArrowRight'?1:0);
+    const minute=FocusPlanner.toMinutes(d.time)+(event.key==='ArrowUp'?-60:event.key==='ArrowDown'?60:0);
+    const next=[...document.querySelectorAll('.calendar-slot')].find(e=>e.dataset.date===day&&FocusPlanner.toMinutes(e.dataset.time)===minute);
+    if(next){event.target.tabIndex=-1;next.tabIndex=0;next.focus();}return;
+  }
   if ((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k') {
     event.preventDefault();if(!dialog.open) searchDialog();
   }
@@ -679,8 +1042,12 @@ async function init() {
       space=c||emptySpace();
       if(!c) save();
     }
-    loadTimer();render();updateTimer();
-  } catch {offline=true;render();toast('Servidor no disponible. El espacio local sigue disponible.');}
+    authReady=true;loadTimer();render();updateTimer();
+  } catch {
+    status.user=null;status.ai=false;offline=true;
+    try {space=readLocal(storeKey)?normalize(readLocal(storeKey)):sample();}catch {space=sample();}
+    authReady=true;loadTimer();render();toast('Servidor no disponible. El espacio local sigue disponible.');
+  }
   setInterval(updateTimer,1000);
   checkReminders();setInterval(checkReminders,15000);
 }

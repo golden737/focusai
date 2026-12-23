@@ -26,3 +26,14 @@ test('no programa en el pasado ni acepta horarios invertidos',()=>{
   assert.equal(propose(input).blocks[0].time,'10:15');
   assert.throws(()=>propose({...input,end:'08:00'}));
 });
+test('divide sesiones, reserva pausas y omite tareas bloqueadas',()=>{
+  const result=propose({date,now,start:'09:00',end:'11:00',split:true,maxBlock:50,buffer:5,
+    tasks:[{id:'a',title:'Largo',estimatedMin:100},{id:'b',title:'Bloqueado',status:'blocked'}],events:[]});
+  assert.deepEqual(result.blocks.map(b=>[b.taskId,b.time,b.duration]),[['a','09:00',50],['a','09:55',50]]);
+  assert.equal(result.remaining,0);
+});
+test('informa minutos pendientes cuando la tarea solo cabe parcialmente',()=>{
+  const result=propose({date,now,start:'09:00',end:'10:00',split:true,maxBlock:50,
+    tasks:[{id:'a',title:'Largo',estimatedMin:100}],events:[]});
+  assert.equal(result.blocks.length,1);assert.equal(result.remaining,1);assert.equal(result.unscheduledMinutes,50);
+});

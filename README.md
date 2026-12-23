@@ -1,5 +1,26 @@
 # Focus AI · Gestión del tiempo
 
+## Versión 2.1 · Área de trabajo
+
+Se mantiene la identidad visual y la navegación superior. Esta versión amplía los flujos de productividad:
+
+- **Hoy** incluye captura rápida a la bandeja sin fecha, siguiente tarea recomendada y cierre diario con energía, avances y prioridad de mañana.
+- **Tareas** ofrece lista y tablero por estado, búsqueda, etiquetas, filtros, proyectos, metas, pasos y repetición. El tablero permite arrastrar tarjetas o usar el selector de estado.
+- **Agenda** incluye calendario semanal con bloques editables, creación desde horarios libres, series diarias, laborables o semanales y vista diaria. Las flechas del teclado permiten moverse entre horarios.
+- **Planificador** propone sesiones según prioridades, horario, pausas y duración máxima. Puede dividir tareas largas e informar minutos que no caben. Revisa la propuesta antes de añadirla.
+- **Proyectos** tiene detalle y progreso por tareas. **Hábitos** permite registrar días anteriores, definir frecuencia y consultar rachas. **Metas** admite hitos con progreso calculado.
+- **Enfoque** incorpora duración personalizada, inicio desde un bloque e historial editable con filtros y notas.
+- **Análisis** ofrece períodos de 7, 30 y 90 días, comparación con el período anterior, metas de tiempo, hitos de constancia, revisiones y exportación CSV.
+- **Asistente** ofrece consultas locales sobre prioridades, tiempo, hábitos y metas, junto con acceso al planificador y a la sesión siguiente.
+
+### Actualizar desde la versión anterior de Focus AI Tiempo
+
+Se conservan las tablas PostgreSQL y la variable `DATABASE_URL` del nuevo proyecto Neon. El servidor acepta espacios de versión 1 y 2. Al guardar cambios, la aplicación escribe el documento en versión 2. No hace falta ejecutar SQL manual para actualizar el formato.
+
+Antes de desplegar, exporta una copia JSON desde Ajustes. Una versión antigua de la aplicación no puede abrir documentos de versión 2. Conserva el respaldo y el despliegue anterior si necesitas volver atrás. No conectes esta aplicación a la base de HR Tech si ya creaste una base independiente para Focus AI Tiempo.
+
+Para GitHub, coloca el contenido de esta carpeta en la raíz del repositorio de Focus AI Tiempo. En Render se mantienen `npm install` y `npm start`. Conserva `DATABASE_URL` y `NODE_ENV=production` en las variables del servicio. Si utilizas IA conectada, conserva también `GROQ_API_KEY` y `GROQ_MODEL` cuando corresponda.
+
 Aplicación personal independiente, basada en la identidad visual y los módulos de productividad de FocusAI. Conserva el logotipo original y la gama índigo. La navegación superior organiza el espacio en Hoy, Planificación, Enfoque y Análisis.
 
 ## Funciones
@@ -35,7 +56,9 @@ La interfaz se puede instalar como aplicación web desde navegadores compatibles
 
 1. Copia `.env.example` a `.env` y establece `DATABASE_URL` con la cadena de conexión de PostgreSQL o Neon.
 2. Instala dependencias con `npm install` e inicia el servidor con `npm start`.
-3. En **Ajustes**, crea una cuenta o inicia sesión. Al crear un espacio puedes copiar el espacio local o empezar vacío.
+3. Con la conexión configurada, la pantalla inicial ofrece **Iniciar sesión** y **Crear una cuenta**. También puedes continuar en local y conectar tu cuenta desde Ajustes. Al crear un espacio puedes copiar el espacio local o empezar vacío.
+
+El acceso usa correo y contraseña de 10 a 128 caracteres. Esta versión todavía no incluye recuperación de contraseña ni verificación de correo. Sin `DATABASE_URL` se abre directamente el modo local y el registro no está disponible.
 
 El servidor crea las tablas `focus_time_users`, `focus_time_sessions` y `focus_time_spaces` si no existen. La cuenta de base de datos necesita permisos para crearlas. Se utilizan nombres separados para evitar modificar las tablas de la versión anterior. Las contraseñas se almacenan con scrypt y sal, y las sesiones usan cookies HttpOnly. La sincronización detecta conflictos entre dispositivos. Ante un conflicto, exporta los cambios locales y recarga el espacio desde Ajustes.
 

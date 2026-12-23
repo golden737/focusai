@@ -128,7 +128,7 @@ const server = http.createServer(async (req,res) => {
         }
         if (req.method === 'PUT') {
           const {document,revision} = await body(req);
-          if (!document || document.version !== 1 || !Number.isInteger(revision) || revision<0) return json(res,400,{error:'Espacio inválido.'});
+          if (!document || ![1,2].includes(document.version) || !Number.isInteger(revision) || revision<0) return json(res,400,{error:'Espacio inválido.'});
           const r = revision === 0
             ? await pool.query('INSERT INTO focus_time_spaces(user_id,document,revision) VALUES($1,$2,1) ON CONFLICT DO NOTHING RETURNING revision',[user.id,document])
             : await pool.query('UPDATE focus_time_spaces SET document=$2,revision=revision+1 WHERE user_id=$1 AND revision=$3 RETURNING revision',[user.id,document,revision]);

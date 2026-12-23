@@ -3,14 +3,22 @@ const planner=require('../public/planner.js');
 function context() {
   const elements=new Map();
   const element=()=>({innerHTML:'',textContent:'',dataset:{},classList:{add(){},remove(){},toggle(){}},append(){},prepend(){},setAttribute(){},addEventListener(){}});
-  const document={documentElement:element(),addEventListener(){},querySelector(s){if(!elements.has(s))elements.set(s,element());return elements.get(s);},querySelectorAll(){return [];},createElement:element};
+  const document={body:element(),documentElement:element(),addEventListener(){},querySelector(s){if(!elements.has(s))elements.set(s,element());return elements.get(s);},querySelectorAll(){return [];},createElement:element};
   const storage=new Map();
-  const ctx=vm.createContext({document,FocusPlanner:planner,crypto:require('node:crypto').webcrypto,Intl,Date,Math,console,
+  const ctx=vm.createContext({document,FocusPlanner:planner,FocusWorkspace:require('../public/workspace.js'),crypto:require('node:crypto').webcrypto,Intl,Date,Math,console,
     localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},window:{addEventListener(){}},location:{hash:''},history:{pushState(){}},setTimeout,clearTimeout});
-  const source=fs.readFileSync(path.join(__dirname,'../public/app.js'),'utf8').replace(/\ninit\(\);[\s\S]*$/,'\nglobalThis.testApi={normalize,importLegacy,todayPage,planPage,focusPage,insightsPage,toggleTask,getSpace:()=>space,setSpace:s=>space=s};');
+  const source=fs.readFileSync(path.join(__dirname,'../public/app.js'),'utf8').replace(/\ninit\(\);[\s\S]*$/,'\nauthReady=true;globalThis.testApi={normalize,importLegacy,todayPage,planPage,focusPage,insightsPage,toggleTask,loginPage,render,setAuthMode:m=>authMode=m,setStatus:s=>status=s,getSpace:()=>space,setSpace:s=>space=s};');
   vm.runInContext(source,ctx);
   return ctx.testApi;
 }
+test('el acceso ofrece inicio de sesión y registro cuando hay nube',()=>{
+  const app=context();
+  assert.match(app.loginPage(),/Iniciar sesión/);
+  app.setAuthMode('register');
+  assert.match(app.loginPage(),/Crear cuenta/);
+  app.setStatus({cloud:true,user:null,ai:false});
+  assert.doesNotThrow(()=>app.render());
+});
 test('las vistas iniciales se renderizan y escapan texto',()=>{
   const app=context();
   assert.match(app.todayPage(),/Tu día, en/);
@@ -27,6 +35,13 @@ test('normaliza fechas inválidas y conserva pasos al importar',()=>{
   assert.equal(s.tasks[0].dueDate,'');assert.equal(s.tasks[0].subtasks[0].completed,true);
   const legacy=app.importLegacy({data:{tasks:[{id:'t',title:'Leer',recurrence:{freq:'weekly'},subtasks:[{id:'s',title:'Notas'}]}],events:[{id:'e',type:'meeting',startDate:'2030-01-07'}]}});
   assert.equal(legacy.tasks[0].repeat,'weekly');assert.equal(legacy.events.length,0);
+});
+test('actualiza espacios anteriores y conserva campos nuevos',()=>{
+  const app=context();
+  const s=app.normalize({version:1,tasks:[{id:'t',title:'Preparar',status:'in_progress',tags:['lectura'],goalId:'g'}],
+    habits:[{id:'h',title:'Leer',frequency:'weekdays'}],goals:[{id:'g',title:'Meta',milestones:[{id:'m',title:'Inicio',completed:true}]}]});
+  assert.equal(s.version,2);assert.equal(s.tasks[0].status,'in_progress');assert.equal(s.tasks[0].tags[0],'lectura');
+  assert.equal(s.habits[0].frequency,'weekdays');assert.equal(s.goals[0].milestones[0].completed,true);
 });
 test('completar una tarea recurrente crea una sola instancia siguiente',()=>{
   const app=context(), s=app.getSpace();

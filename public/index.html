@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/style.css">
   <title>Focus AI · Gestión del tiempo</title>
   <script src="/planner.js" defer></script>
+  <script src="/workspace.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -27,6 +28,7 @@
       <button class="icon-button" data-action="search" title="Buscar (Ctrl+K)" aria-label="Buscar"></button>
       <button class="assistant-button" data-action="assistant" aria-label="Asistente"><span class="sparkle-icon"></span><span>Asistente</span></button>
       <span class="top-divider"></span>
+      <button class="btn small" id="top-login" data-action="auth" hidden>Iniciar sesión</button>
       <button class="avatar" data-action="settings" title="Ajustes" aria-label="Ajustes">F</button>
     </div>
   </header>
