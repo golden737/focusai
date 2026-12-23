@@ -1,5 +1,5 @@
 // Solo almacena la interfaz. Nunca guarda respuestas de las API.
-const CACHE='focus-time-shell-v3';
+const CACHE='focus-time-shell-v4';
 const SHELL=['/','/style.css','/planner.js','/workspace.js','/app.js','/manifest.webmanifest','/assets/icon.svg','/assets/icon-192.png','/assets/icon-512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting()));

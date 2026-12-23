@@ -40,8 +40,18 @@ test('actualiza espacios anteriores y conserva campos nuevos',()=>{
   const app=context();
   const s=app.normalize({version:1,tasks:[{id:'t',title:'Preparar',status:'in_progress',tags:['lectura'],goalId:'g'}],
     habits:[{id:'h',title:'Leer',frequency:'weekdays'}],goals:[{id:'g',title:'Meta',milestones:[{id:'m',title:'Inicio',completed:true}]}]});
-  assert.equal(s.version,2);assert.equal(s.tasks[0].status,'in_progress');assert.equal(s.tasks[0].tags[0],'lectura');
+  assert.equal(s.version,3);assert.equal(s.tasks[0].status,'in_progress');assert.equal(s.tasks[0].tags[0],'lectura');
   assert.equal(s.habits[0].frequency,'weekdays');assert.equal(s.goals[0].milestones[0].completed,true);
+});
+test('conserva notas, rutinas, revisiones y preferencias al actualizar',()=>{
+  const app=context(),s=app.normalize({version:2,tasks:[],notes:[{id:'n',title:'Idea',body:'Texto',taskId:'t'}],
+    routines:[{id:'r',title:'Estudio',steps:['Leer','Practicar']}],
+    weeklyReviews:[{week:'2030-01-07',win:'Avance',next:'Plan'}],preferences:{showAgenda:false}});
+  assert.equal(s.version,3);assert.equal(s.notes[0].body,'Texto');assert.equal(s.notes[0].taskId,'t');
+  assert.equal(s.routines[0].steps.length,2);assert.equal(s.weeklyReviews[0].next,'Plan');
+  assert.equal(s.preferences.showAgenda,false);assert.equal(s.preferences.showPulse,true);
+  const restored=app.normalize(JSON.parse(JSON.stringify(s)));
+  assert.equal(restored.notes[0].title,'Idea');assert.equal(restored.routines[0].steps[1],'Practicar');
 });
 test('completar una tarea recurrente crea una sola instancia siguiente',()=>{
   const app=context(), s=app.getSpace();

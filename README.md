@@ -1,5 +1,16 @@
 # Focus AI · Gestión del tiempo
 
+## Versión 2.2 · Espacio despejado
+
+- **Hoy** mantiene la captura rápida y permite abrir la bandeja de tareas sin fecha. Desde Personalizar vista puedes ocultar la agenda, las prioridades o el pulso semanal.
+- **Planificación → Herramientas** reúne notas vinculables, rutinas reutilizables y revisiones semanales.
+- **Enfoque → Modo concentración** muestra la sesión a pantalla completa con un campo para apuntes. Al finalizar se guarda la nota en el historial.
+- La búsqueda incluye notas y rutinas.
+
+La aplicación sigue usando la misma conexión de Neon y las mismas tablas. Lee documentos de versiones 1, 2 y 3. Al guardar escribe la versión 3, que las versiones anteriores no pueden interpretar. Exporta una copia JSON antes de actualizar y cierra las pestañas antiguas.
+
+La recuperación de contraseña, la verificación de correo y las notificaciones con la aplicación cerrada siguen pendientes. Los avisos existentes funcionan mientras la aplicación está abierta.
+
 ## Versión 2.1 · Área de trabajo
 
 Se mantiene la identidad visual y la navegación superior. Esta versión amplía los flujos de productividad:
@@ -15,9 +26,9 @@ Se mantiene la identidad visual y la navegación superior. Esta versión amplía
 
 ### Actualizar desde la versión anterior de Focus AI Tiempo
 
-Se conservan las tablas PostgreSQL y la variable `DATABASE_URL` del nuevo proyecto Neon. El servidor acepta espacios de versión 1 y 2. Al guardar cambios, la aplicación escribe el documento en versión 2. No hace falta ejecutar SQL manual para actualizar el formato.
+Se conservan las tablas PostgreSQL y la variable `DATABASE_URL` del nuevo proyecto Neon. El servidor acepta espacios de versión 1, 2 y 3. Al guardar cambios, la aplicación escribe el documento en versión 3. No hace falta ejecutar SQL manual para actualizar el formato.
 
-Antes de desplegar, exporta una copia JSON desde Ajustes. Una versión antigua de la aplicación no puede abrir documentos de versión 2. Conserva el respaldo y el despliegue anterior si necesitas volver atrás. No conectes esta aplicación a la base de HR Tech si ya creaste una base independiente para Focus AI Tiempo.
+Antes de desplegar, exporta una copia JSON desde Ajustes. Las versiones anteriores de la aplicación no pueden abrir documentos de versión 3. Conserva el respaldo y el despliegue anterior si necesitas volver atrás. No conectes esta aplicación a la base de HR Tech si ya creaste una base independiente para Focus AI Tiempo.
 
 Para GitHub, coloca el contenido de esta carpeta en la raíz del repositorio de Focus AI Tiempo. En Render se mantienen `npm install` y `npm start`. Conserva `DATABASE_URL` y `NODE_ENV=production` en las variables del servicio. Si utilizas IA conectada, conserva también `GROQ_API_KEY` y `GROQ_MODEL` cuando corresponda.
 
