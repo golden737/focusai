@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10111d">
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+  <title>Focus AI · Gestión del tiempo</title>
+  <script src="/planner.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <button class="brand" data-page="today" aria-label="Focus AI, ir a Hoy">
+      <img src="/assets/icon.svg" width="40" height="40" alt="">
+      <span>Focus <b>AI</b><small>Gestión del tiempo</small></span>
+    </button>
+    <nav class="main-nav" aria-label="Navegación principal">
+      <button data-page="today" class="nav-item active">Hoy</button>
+      <button data-page="plan" class="nav-item">Planificación</button>
+      <button data-page="focus" class="nav-item">Enfoque</button>
+      <button data-page="insights" class="nav-item">Análisis</button>
+    </nav>
+    <div class="top-actions">
+      <button class="icon-button" data-action="search" title="Buscar (Ctrl+K)" aria-label="Buscar"></button>
+      <button class="assistant-button" data-action="assistant" aria-label="Asistente"><span class="sparkle-icon"></span><span>Asistente</span></button>
+      <span class="top-divider"></span>
+      <button class="avatar" data-action="settings" title="Ajustes" aria-label="Ajustes">F</button>
+    </div>
+  </header>
+  <main id="main" class="workspace" tabindex="-1"></main>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-head"><div><span class="eyebrow">FOCUS AI</span><h2 id="dialog-title"></h2></div>
+      <button class="icon-button close-dialog" data-action="close" aria-label="Cerrar">×</button>
+    </div>
+    <div id="dialog-body"></div>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

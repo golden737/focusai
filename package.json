@@ -1,28 +1,13 @@
 {
-  "name": "focusai-neon",
-  "version": "1.0.0",
+  "name": "focus-ai-time",
+  "version": "2.0.0",
   "private": true,
-  "description": "FocusAI full-stack app backed by Neon PostgreSQL",
-  "main": "server.js",
+  "description": "Focus AI — espacio personal de gestión del tiempo",
+  "engines": { "node": ">=20.12" },
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test:demo-analytics": "node scripts/test-demo-analytics.js",
-    "test:db": "node scripts/test-neon.js",
-    "setup:ai": "python -m pip install -r requirements-ai.txt",
-    "test:ai": "node scripts/test-local-ai.js"
+    "test": "node --test"
   },
-  "engines": {
-    "node": ">=20"
-  },
-  "dependencies": {
-    "bcryptjs": "^2.4.3",
-    "connect-pg-simple": "^10.0.0",
-    "dotenv": "^16.4.7",
-    "express": "^4.21.2",
-    "express-session": "^1.18.1",
-    "helmet": "^8.0.0",
-    "pg": "^8.13.1",
-    "multer": "^2.0.2"
-  }
+  "dependencies": { "pg": "^8.13.1" }
 }
