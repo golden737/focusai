@@ -114,6 +114,8 @@ const server = http.createServer(async (req,res) => {
         return json(res,200,{user});
       }
       if (url.pathname === '/api/logout' && req.method === 'POST') {
+        if(req.headers['x-focus-account']&&(await session(req))?.id!==req.headers['x-focus-account'])
+          return json(res,401,{error:'La cuenta de la sesión cambió.'});
         const token = (req.headers.cookie || '').split(';').map(s=>s.trim()).find(s=>s.startsWith('focus_session='))?.slice(14);
         if (pool && token) await pool.query('DELETE FROM focus_time_sessions WHERE token_hash=$1',[hash(token)]);
         res.setHeader('Set-Cookie',clearCookie);
@@ -122,6 +124,7 @@ const server = http.createServer(async (req,res) => {
       if (url.pathname === '/api/space') {
         const user = await session(req);
         if (!user) return json(res,401,{error:'Inicia sesión para sincronizar.'});
+        if(req.headers['x-focus-account']!==user.id) return json(res,401,{error:'La cuenta de la sesión cambió. Vuelve a iniciar sesión.'});
         if (req.method === 'GET') {
           const r = await pool.query('SELECT document,revision FROM focus_time_spaces WHERE user_id=$1',[user.id]);
           return json(res,200,r.rows[0] || {document:null,revision:0});

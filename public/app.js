@@ -2,6 +2,7 @@
 'use strict';
 const $ = s => document.querySelector(s);
 const paths = {
+  home:'<path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-7h6v7"/>',
   search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
   spark:'<path d="m12 2 1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8L12 2Z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z"/>',
   calendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/>',
@@ -13,6 +14,7 @@ const paths = {
   pause:'<path d="M8 5v14m8-14v14" stroke-width="3"/>',
   stop:'<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
+  download:'<path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/>',
   arrow:'<path d="M4 12h15m-6-6 6 6-6 6"/>',
   chevron:'<path d="m9 6 6 6-6 6"/>',
   chart:'<path d="M4 20h17M7 16v-5m5 5V5m5 11V8"/>',
@@ -91,6 +93,84 @@ let page='today', tab='tasks', selected=today(), week=monday(today()), filter='a
 let taskView='list', taskQuery='', taskProject='', taskOrder='priority', calendarView='week', projectDetail='', insightPeriod=7, habitDate=today();
 let saveQueue=Promise.resolve(), syncConflict=false, syncReason='', pendingSaves=0, toastTimeout, chat=[], useConnected=false, offline=false;
 let authReady=false, guestMode=false, authMode='login';
+const accountCacheKey='focus-ai-account-cache-v1', instanceId=uid();
+let editGeneration=0, recoveredDraftKey='', refreshing=false, memoryDraft=null;
+function readAccount() {return readLocal(accountCacheKey);}
+function cacheAccount(document,rev) {
+  if(!status.user)return;
+  try {localStorage.setItem(accountCacheKey,JSON.stringify({user:status.user,document,revision:rev}));} catch {}
+}
+function currentDraftKey() {return status.user?FocusSync.draftPrefix(status.user.id)+instanceId:'';}
+function draftsFor(userId) {
+  const list=[];
+  if(!userId)return list;
+  try {
+    const prefix=FocusSync.draftPrefix(userId);
+    for(let i=0;i<localStorage.length;i++) {
+      const key=localStorage.key(i);if(!key?.startsWith(prefix))continue;
+      const value=readLocal(key);if(value?.document&&Number.isInteger(value.revision))list.push({key,...value});
+    }
+  } catch {}
+  return list.sort((a,b)=>b.updatedAt-a.updatedAt);
+}
+function writeDraft(document,rev) {
+  const key=currentDraftKey();if(!key)return;
+  try {localStorage.setItem(key,JSON.stringify({document,revision:rev,updatedAt:Date.now()}));}
+  catch {toast('No se pudo guardar una copia en el dispositivo.');}
+}
+function removeDraft(key) {try {if(key)localStorage.removeItem(key);} catch {}}
+let recoveredStamp=0;
+function discardCurrentDraft() {
+  memoryDraft=null;
+  removeDraft(currentDraftKey());
+  if(recoveredDraftKey&&readLocal(recoveredDraftKey)?.updatedAt===recoveredStamp)removeDraft(recoveredDraftKey);
+  recoveredDraftKey='';recoveredStamp=0;
+}
+function cloudDocument(r) {return r.document?normalize(r.document):null;}
+function restoreAccount(r) {
+  const remote=cloudDocument(r),draft=(memoryDraft?.userId===status.user?.id?memoryDraft:null)||draftsFor(status.user?.id)[0];
+  revision=r.revision;syncConflict=false;syncReason='';offline=false;
+  cacheAccount(remote||emptySpace(),revision);
+  if(!draft)return remote;
+  const local=normalize(draft.document);
+  const decision=FocusSync.reconcile({document:remote,revision:r.revision},{document:local,revision:draft.revision});
+  if(decision==='equal') {discardCurrentDraft();if(draft.key&&readLocal(draft.key)?.updatedAt===draft.updatedAt)removeDraft(draft.key);return remote;}
+  recoveredDraftKey=draft.key||'';recoveredStamp=draft.updatedAt;
+  if(decision==='conflict') {revision=draft.revision;syncConflict=true;syncReason='conflict';return local;}
+  space=local;save();return local;
+}
+async function refreshCloud(force=false) {
+  if(!status.user||refreshing||pendingSaves||(!force&&(document.hidden||dialog.open||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))))return;
+  if(syncConflict&&syncReason==='conflict'&&!force)return;
+  const userId=status.user.id,generation=editGeneration;
+  refreshing=true;
+  try {
+    const session=await api('status');
+    if(!session.user||session.user.id!==userId) {syncConflict=true;syncReason='auth';offline=false;return;}
+    const r=await api('space');
+    if(pendingSaves||generation!==editGeneration||status.user?.id!==userId)return;
+    const remote=cloudDocument(r),key=currentDraftKey(),draft=memoryDraft||readLocal(key)|| (recoveredDraftKey?readLocal(recoveredDraftKey):null);
+    offline=false;
+    if(draft) {
+      const local=normalize(space);
+      const decision=FocusSync.reconcile({document:remote,revision:r.revision},{document:local,revision:draft.revision});
+      if(decision==='conflict') {syncConflict=true;syncReason='conflict';return;}
+      revision=r.revision;syncConflict=false;syncReason='';
+      if(decision==='equal') {discardCurrentDraft();cacheAccount(remote||emptySpace(),revision);}
+      else save();
+    } else {
+      const previousRevision=revision,changed=r.revision!==revision;
+      revision=r.revision;syncConflict=false;syncReason='';cacheAccount(remote||emptySpace(),revision);
+      if(changed&&remote) {
+        if(!force&&(dialog.open||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||$('#capture-form input')?.value)) {revision=previousRevision;return;}
+        space=remote;render();if(!force)toast('Espacio actualizado desde otro dispositivo.');
+      }
+    }
+  } catch(e) {
+    offline=true;
+    if(e.status===401){syncConflict=true;syncReason='auth';}
+  } finally {refreshing=false;updateSyncBadge();}
+}
 try { guestMode=sessionStorage.getItem('focus-time-guest')==='1'; } catch {}
 const routes={today:'hoy',plan:'planificacion',focus:'enfoque',insights:'analisis'};
 function readRoute() {
@@ -106,29 +186,62 @@ function navigate(next,section) {
 }
 function toast(message) { const t=$('#toast'); t.textContent=message;t.classList.add('show');clearTimeout(toastTimeout);toastTimeout=setTimeout(()=>t.classList.remove('show'),3600); }
 async function api(path,method='GET',data) {
-  const r=await fetch('/api/'+path,{method,headers:method==='GET'?{}:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});
-  const result=await r.json(); if (!r.ok) throw Object.assign(new Error(result.error||'Error de conexión.'),{status:r.status}); return result;
+  const headers=method==='GET'?{}:{'Content-Type':'application/json'};
+  if(status.user&&['space','logout'].includes(path))headers['X-Focus-Account']=status.user.id;
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
+  try {
+    const r=await fetch('/api/'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),signal:controller.signal});
+    const result=await r.json(); if (!r.ok) throw Object.assign(new Error(result.error||'Error de conexión.'),{status:r.status}); return result;
+  } finally {clearTimeout(timeout);}
 }
 function save() {
   if (!status.user) {
     try { localStorage.setItem(storeKey,JSON.stringify(space)); } catch { toast('No se pudo guardar en este navegador. Exporta una copia.'); }
     return;
   }
-  if (syncConflict) { toast('Sin sincronizar. Recarga el espacio desde Ajustes.'); return; }
   const snapshot=JSON.parse(JSON.stringify(space));
+  const generation=++editGeneration;
+  memoryDraft={userId:status.user.id,document:snapshot,revision,updatedAt:Date.now()};
+  writeDraft(snapshot,revision);
+  if (syncConflict) { toast('Cambio guardado en este dispositivo. Revisa la sincronización en Ajustes.'); return; }
   pendingSaves++;updateSyncBadge();
   saveQueue=saveQueue.then(async()=>{
     try {
       if(syncConflict)return;
       const r=await api('space','PUT',{document:snapshot,revision});revision=r.revision;
-    } catch(e) { syncConflict=true;syncReason=e.status===409?'conflict':'network';toast(e.status===409?e.message:'No se pudo sincronizar. Exporta tus cambios antes de recargar.'); }
+      cacheAccount(snapshot,revision);
+      if(generation===editGeneration) {discardCurrentDraft();offline=false;}
+      else {if(memoryDraft)memoryDraft.revision=revision;const draft=readLocal(currentDraftKey());if(draft)writeDraft(draft.document,revision);}
+    } catch(e) {
+      syncConflict=true;syncReason=e.status===409?'conflict':e.status===401?'auth':'network';
+      if(syncReason==='network')offline=true;
+      toast(syncReason==='conflict'?'Hay cambios en otro dispositivo. Revisa Ajustes.':'No se pudo sincronizar. Revisa la conexión y tus copias pendientes.');
+    }
     finally {pendingSaves--;updateSyncBadge();}
   });
 }
-function syncLabel() {return !status.user?'Local':syncConflict?'Sin sincronizar':pendingSaves?'Guardando…':'Sincronizado';}
+function syncLabel() {return !status.user?'Local':syncConflict?'Sin sincronizar':offline?'Sin conexión':pendingSaves?'Guardando…':'Sincronizado';}
 function updateSyncBadge() {
   const badge=$('#sync-badge');if(!badge)return;
   badge.textContent=syncLabel();badge.classList.toggle('sync-error',syncConflict);
+  if(!offline)$('#offline-notice')?.remove();
+}
+let installPrompt=null;
+const standalone=()=>window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+function updateInstallUI() {document.documentElement.classList.toggle('is-installed',standalone());}
+window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;});
+window.addEventListener('appinstalled',()=>{installPrompt=null;updateInstallUI();toast('Focus AI instalado.');});
+async function installApp() {
+  if(standalone()){toast('Focus AI ya está instalado.');return;}
+  if(installPrompt) {
+    const prompt=installPrompt;installPrompt=null;
+    await prompt.prompt();await prompt.userChoice;return;
+  }
+  openDialog('Instalar Focus AI',`<p class="muted">Abre este enlace desde el navegador del dispositivo.</p>
+    <div class="tool-entry"><strong>iPhone o iPad</strong><p>En Safari, toca Compartir y luego Añadir a pantalla de inicio.</p></div>
+    <div class="tool-entry"><strong>Android</strong><p>En Chrome, abre el menú ⋮ y elige Instalar aplicación o Añadir a pantalla de inicio.</p></div>
+    <div class="tool-entry"><strong>Computadora</strong><p>Busca la opción de instalar en la barra de direcciones de un navegador compatible.</p></div>
+    <p class="muted">La instalación requiere HTTPS o localhost.</p>`);
 }
 const scopedTimerKey = () => timerKey+(status.user?':'+status.user.id:'');
 function persistTimer() { try { localStorage.setItem(scopedTimerKey(),JSON.stringify(timer)); } catch {} }
@@ -514,7 +627,8 @@ function render() {
   $('#main').innerHTML=({today:todayPage,plan:planPage,focus:focusPage,insights:insightsPage}[page]||todayPage)();
   if (offline) {
     const note=document.createElement('div');note.className='notice';
-    note.textContent='Servidor sin conexión. Estás usando el espacio local de este navegador. Recarga al recuperar la conexión para acceder a tu cuenta.';
+    note.id='offline-notice';
+    note.textContent=status.user?'Sin conexión. Tus cambios pendientes se guardan en este dispositivo. Se intentará sincronizar al volver.':'Servidor sin conexión. El espacio local de este navegador sigue disponible.';
     $('#main').prepend(note);
   }
   if (space.demo) {
@@ -744,13 +858,17 @@ function exportReport() {
 function settings() {
   openDialog('Ajustes del espacio',`<div class="notice">${status.user?'Sesión conectada: '+esc(status.user.email):'Datos guardados en este navegador.'}
     ${status.cloud?' Sincronización disponible.':' Para sincronizar dispositivos, configura PostgreSQL en el servidor.'}</div>
-    ${syncConflict?`<div class="notice error">Hay cambios sin sincronizar. Exporta una copia antes de recargar.
-      ${syncReason==='network'?'<button class="btn small" data-action="retry-sync">Reintentar</button>':''}</div>`:''}
+    ${syncConflict?`<div class="notice error">${syncReason==='auth'?'Tu sesión necesita volver a iniciarse.':syncReason==='conflict'?'Hay cambios distintos en otro dispositivo. Exporta una copia antes de elegir qué versión conservar.':'Hay cambios pendientes en este dispositivo.'}
+      <div class="button-row">${syncReason==='auth'?'<button class="btn small" data-action="auth">Volver a iniciar sesión</button>':`<button class="btn small" data-action="retry-sync">Revisar conexión</button>`}
+      ${syncReason==='conflict'?'<button class="btn small" data-action="keep-local">Conservar mi versión</button>':''}</div></div>`:''}
     ${status.cloud?`<div class="button-row"><button class="btn" data-action="${status.user?'logout':'auth'}">${status.user?'Cerrar sesión':'Iniciar sesión o crear cuenta'}</button>
       ${status.user?'<button class="btn" data-action="reload-cloud">Recargar espacio</button>':''}</div>`:''}
     <div class="field" style="margin-top:18px"><label for="theme-select">Tema visual</label>
       <select id="theme-select"><option value="dark" ${space.theme==='dark'?'selected':''}>Oscuro</option><option value="light" ${space.theme==='light'?'selected':''}>Claro</option></select></div>
     <button class="btn" data-action="preferences">Preferencias de planificación</button>
+    <div class="field"><span>Aplicación</span><button class="btn" data-action="install-app">${icon('download')} Instalar Focus AI</button></div>
+    ${status.user&&draftsFor(status.user.id).length?`<div class="field"><span>Copias pendientes en este dispositivo</span>
+      ${draftsFor(status.user.id).map(d=>`<button class="btn small" data-action="export-draft" data-key="${esc(d.key)}">Exportar copia · ${esc(new Date(d.updatedAt).toLocaleString('es'))}</button>`).join('')}</div>`:''}
     <div class="field"><label><input id="reminder-toggle" type="checkbox" style="width:auto" ${space.reminders?'checked':''}> Avisar al comenzar un bloque</label>
       <p class="muted">Los avisos funcionan mientras la aplicación está abierta.</p>
       ${'Notification' in window&&Notification.permission==='default'?'<button class="btn small" data-action="enable-notifications">Permitir notificaciones del navegador</button>':''}</div>
@@ -770,15 +888,18 @@ function authDialog() {
 async function loadCloud() {
   const r=await api('space');
   revision=r.revision;syncConflict=false;syncReason='';
-  return r.document?normalize(r.document):null;
+  const doc=cloudDocument(r);cacheAccount(doc||emptySpace(),revision);return doc;
 }
 async function authenticate(form) {
   const v=Object.fromEntries(new FormData(form));
-  const localCopy=JSON.parse(JSON.stringify(space));
+  const localCopy=status.user?emptySpace():JSON.parse(JSON.stringify(space));
+  const previousUser=status.user?.id;
+  await saveQueue;
   const result=await api(v.mode,'POST',{email:v.email,password:v.password});
+  if(previousUser&&previousUser!==result.user.id) {memoryDraft=null;recoveredDraftKey='';recoveredStamp=0;syncConflict=false;syncReason='';}
   status.user=result.user;guestMode=false;try {sessionStorage.removeItem('focus-time-guest');} catch {}
   let cloud;
-  try {cloud=await loadCloud();status.ai=(await api('status')).ai;}
+  try {cloud=restoreAccount(await api('space'));status.ai=(await api('status')).ai;}
   catch(e) {await api('logout','POST',{}).catch(()=>{});status.user=null;throw e;}
   chat=[];loadTimer();
   if (cloud) {space=cloud;closeDialog();render();toast('Espacio sincronizado.');}
@@ -793,8 +914,14 @@ async function authenticate(form) {
 let pendingCopy=null;
 async function logout() {
   await saveQueue;
-  if (syncConflict && !confirm('Hay cambios sin sincronizar. ¿Cerrar sesión sin guardarlos en la nube?')) return;
-  await api('logout','POST',{});
+  if ((syncConflict||draftsFor(status.user?.id).length) && !confirm('Hay copias pendientes en este dispositivo. Exporta lo necesario antes de cerrar sesión. ¿Quieres descartarlas y cerrar sesión?')) return;
+  try {await api('logout','POST',{});} catch(e) {
+    toast('Conéctate para cerrar la sesión de forma segura.');return;
+  }
+  const userId=status.user?.id;
+  discardCurrentDraft();
+  for(const draft of draftsFor(userId))removeDraft(draft.key);
+  try {localStorage.removeItem(accountCacheKey);} catch {}
   status.user=null;status.ai=false;revision=0;syncConflict=false;syncReason='';pendingCopy=null;chat=[];guestMode=false;authMode='login';
   try {sessionStorage.removeItem('focus-time-guest');} catch {}
   try {space=readLocal(storeKey)?normalize(readLocal(storeKey)):sample();} catch {space=sample();}
@@ -994,6 +1121,7 @@ document.addEventListener('click',async event=>{
       case 'manual-log': manualLog();break;
       case 'search': searchDialog();break;
       case 'settings': settings();break;
+      case 'install-app': await installApp();break;
       case 'enable-notifications':
         if('Notification' in window){const permission=await Notification.requestPermission();toast(permission==='granted'?'Notificaciones habilitadas.':'El navegador no concedió permiso.');settings();}break;
       case 'auth': authDialog();break;
@@ -1003,9 +1131,20 @@ document.addEventListener('click',async event=>{
       case 'logout': await logout();break;
       case 'reload-cloud':
         if(!confirm('¿Recargar la versión del servidor? Los cambios sin sincronizar se perderán.')) break;
-        await saveQueue; {const c=await loadCloud();space=c||emptySpace();closeDialog();render();toast('Espacio recargado.');}break;
+        await saveQueue; {const c=await loadCloud();discardCurrentDraft();offline=false;space=c||emptySpace();closeDialog();render();toast('Espacio recargado.');}break;
       case 'retry-sync':
-        await saveQueue;if(syncReason==='network'){syncConflict=false;syncReason='';save();closeDialog();render();}break;
+        await saveQueue;await refreshCloud(true);closeDialog();render();toast(syncConflict?'Revisa la sincronización en Ajustes.':'Conexión revisada.');break;
+      case 'keep-local':
+        if(!confirm('Tu versión reemplazará el espacio del servidor. Exporta ambas copias antes de continuar. ¿Conservar tu versión?'))break;
+        await saveQueue;{
+          const r=await api('space');revision=r.revision;syncConflict=false;syncReason='';
+          save();closeDialog();render();
+        }break;
+      case 'export-draft': {
+        const draft=readLocal(el.dataset.key);if(draft?.document&&draftsFor(status.user?.id).some(d=>d.key===el.dataset.key))
+          download('focus-ai-copia-pendiente-'+today()+'.json',draft.document);
+        break;
+      }
       case 'cloud-empty':
       case 'cloud-copy':
         space=a==='cloud-copy'&&pendingCopy?pendingCopy:emptySpace();pendingCopy=null;save();closeDialog();render();break;
@@ -1155,22 +1294,39 @@ function checkReminders() {
 async function init() {
   readRoute();
   render();
+  let gotStatus=false;
   try {
-    status=await api('status');
+    status=await api('status');gotStatus=true;
     if(status.user) {
-      const c=await loadCloud();
+      const c=restoreAccount(await api('space'));
       space=c||emptySpace();
       if(!c) save();
     }
     authReady=true;loadTimer();render();updateTimer();
   } catch {
-    status.user=null;status.ai=false;offline=true;
-    try {space=readLocal(storeKey)?normalize(readLocal(storeKey)):sample();}catch {space=sample();}
-    authReady=true;loadTimer();render();toast('Servidor no disponible. El espacio local sigue disponible.');
+    const cached=readAccount();offline=true;
+    if(cached?.user&&cached.document&&(!gotStatus||status.user?.id===cached.user.id)) {
+      status={cloud:true,user:cached.user,ai:false};
+      const draft=draftsFor(cached.user.id)[0];
+      try {space=normalize(draft?.document||cached.document);} catch {space=emptySpace();}
+      revision=draft?.revision??cached.revision;
+      if(draft){recoveredDraftKey=draft.key;recoveredStamp=draft.updatedAt;syncConflict=true;syncReason='network';}
+    } else {
+      status.user=null;status.ai=false;
+      try {space=readLocal(storeKey)?normalize(readLocal(storeKey)):sample();}catch {space=sample();}
+    }
+    authReady=true;loadTimer();render();toast('Servidor sin conexión.');
   }
   setInterval(updateTimer,1000);
   checkReminders();setInterval(checkReminders,15000);
+  setInterval(()=>refreshCloud(),30000);
 }
+document.querySelectorAll('[data-icon]').forEach(el=>{el.innerHTML=icon(el.dataset.icon);});
+$('.install-mobile').innerHTML=icon('download');
+updateInstallUI();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshCloud();});
+window.addEventListener('online',()=>refreshCloud());
+window.addEventListener('focus',()=>refreshCloud());
 init();
 window.addEventListener('popstate',()=>{readRoute();render();});
 window.addEventListener('hashchange',()=>{readRoute();render();});

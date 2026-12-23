@@ -1,6 +1,6 @@
 // Solo almacena la interfaz. Nunca guarda respuestas de las API.
-const CACHE='focus-time-shell-v4';
-const SHELL=['/','/style.css','/planner.js','/workspace.js','/app.js','/manifest.webmanifest','/assets/icon.svg','/assets/icon-192.png','/assets/icon-512.png'];
+const CACHE='focus-time-shell-v5';
+const SHELL=['/','/style.css','/planner.js','/workspace.js','/sync.js','/app.js','/manifest.webmanifest','/assets/icon.svg','/assets/icon-192.png','/assets/icon-512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)).then(()=>self.skipWaiting()));
 });
@@ -13,5 +13,5 @@ self.addEventListener('fetch',event=>{
   event.respondWith(fetch(event.request).then(response=>{
     if(response.ok) {const copy=response.clone();caches.open(CACHE).then(cache=>cache.put(event.request,copy));}
     return response;
-  }).catch(()=>caches.match(event.request).then(cached=>cached||Response.error())));
+  }).catch(()=>caches.match(event.request.mode==='navigate'?'/':event.request).then(cached=>cached||Response.error())));
 });

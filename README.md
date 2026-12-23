@@ -1,5 +1,18 @@
 # Focus AI · Gestión del tiempo
 
+## Versión 2.3 · Aplicación móvil instalable
+
+La misma aplicación se instala desde la URL HTTPS de Focus AI. Utiliza el mismo servicio de Render, la misma cuenta y la misma base de Neon. No requiere una segunda base de datos ni publicar en una tienda.
+
+1. Exporta una copia JSON desde Ajustes y actualiza los archivos del repositorio de Focus AI con el contenido de esta carpeta. Conserva `DATABASE_URL` y `NODE_ENV=production` en Render.
+2. Cuando Render termine de desplegar, abre la URL HTTPS del servicio en el celular e inicia sesión con tu cuenta habitual.
+3. En Android, usa **Instalar Focus AI** o el menú de Chrome → Instalar aplicación. En iPhone, abre el enlace en Safari → Compartir → Añadir a pantalla de inicio.
+4. Entra también con esa cuenta en la web. Los cambios se guardan al servidor y se consultan al volver a la aplicación y periódicamente mientras está visible.
+
+La primera apertura y el inicio de sesión requieren conexión. Después, la interfaz instalada puede abrirse sin conexión y conserva en el dispositivo una copia de los cambios pendientes. Al recuperar conexión intenta sincronizarlos. Si ambos dispositivos editaron el espacio sin conexión, Ajustes permite exportar las copias y elegir qué versión conservar. Conservar la versión local reemplaza la del servidor tras confirmación.
+
+Los datos sin conexión se guardan en el almacenamiento del dispositivo. Usa bloqueo de pantalla en dispositivos compartidos. Al cerrar sesión se eliminan las copias locales de esa cuenta en ese navegador, después de confirmar si hay cambios pendientes. Las notificaciones con la aplicación cerrada siguen pendientes.
+
 ## Versión 2.2 · Espacio despejado
 
 - **Hoy** mantiene la captura rápida y permite abrir la bandeja de tareas sin fecha. Desde Personalizar vista puedes ocultar la agenda, las prioridades o el pulso semanal.

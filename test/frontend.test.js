@@ -5,8 +5,8 @@ function context() {
   const element=()=>({innerHTML:'',textContent:'',dataset:{},classList:{add(){},remove(){},toggle(){}},append(){},prepend(){},setAttribute(){},addEventListener(){}});
   const document={body:element(),documentElement:element(),addEventListener(){},querySelector(s){if(!elements.has(s))elements.set(s,element());return elements.get(s);},querySelectorAll(){return [];},createElement:element};
   const storage=new Map();
-  const ctx=vm.createContext({document,FocusPlanner:planner,FocusWorkspace:require('../public/workspace.js'),crypto:require('node:crypto').webcrypto,Intl,Date,Math,console,
-    localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},window:{addEventListener(){}},location:{hash:''},history:{pushState(){}},setTimeout,clearTimeout});
+  const ctx=vm.createContext({document,FocusPlanner:planner,FocusWorkspace:require('../public/workspace.js'),FocusSync:require('../public/sync.js'),crypto:require('node:crypto').webcrypto,Intl,Date,Math,console,navigator:{},
+    localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},window:{addEventListener(){},matchMedia:()=>({matches:false})},location:{hash:''},history:{pushState(){}},setTimeout,clearTimeout});
   const source=fs.readFileSync(path.join(__dirname,'../public/app.js'),'utf8').replace(/\ninit\(\);[\s\S]*$/,'\nauthReady=true;globalThis.testApi={normalize,importLegacy,todayPage,planPage,focusPage,insightsPage,toggleTask,loginPage,render,setAuthMode:m=>authMode=m,setStatus:s=>status=s,getSpace:()=>space,setSpace:s=>space=s};');
   vm.runInContext(source,ctx);
   return ctx.testApi;
